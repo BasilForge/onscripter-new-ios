@@ -18,6 +18,7 @@
 #include FT_OUTLINE_H
 #include FT_GLYPH_H
 #include FT_STROKER_H
+#include FT_SYNTHESIS_H
 #include FT_TRUETYPE_IDS_H
 
 #include <memory>
@@ -81,6 +82,15 @@ public:
 
 	FT_Error err{0};
 
+	// Right-to-left font slots (see FontsController): flipGlyphs mirrors every rendered glyph horizontally,
+	// rtlFallback marks glyphs that stand in for ones the game font lacks (no kerning across faces).
+	bool flipGlyphs{false};
+	bool rtlFallback{false};
+	float sizeScale{1.0f}; // optional per-font size correction (right-to-left font sets)
+	float lineScale{1.0f}; // right-to-left font sets keep the line height of the font they replace
+	bool allowSyntheticBold{false}; // right-to-left fonts have no bold faces: bold text is emboldened instead
+	bool syntheticBold{false};      // set by setStyle
+
 	SDL_Surface *freetypeToSDLSurface(FT_Bitmap *ft_bmp, SDL_Color fg, SDL_Color bg);
 	GlyphValues *renderGlyph(GlyphParams *key, SDL_Color fg, SDL_Color bg);
 	GlyphValues *measureGlyph(GlyphParams *key);
@@ -89,6 +99,8 @@ public:
 		charIndex = FT_Get_Char_Index(face, unicode);
 		err       = FT_Load_Glyph(face, charIndex,
                             FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING); // constant for now
+		if (!err && syntheticBold && face->glyph->format == FT_GLYPH_FORMAT_OUTLINE)
+			FT_GlyphSlot_Embolden(face->glyph);
 		//sendToLog(LogLevel::Error, "FT_Load_Glyph error = 0x%X\n",err);
 		return face->glyph;
 	}
@@ -98,19 +110,21 @@ public:
 		border_width = val;
 	} // in 1/64ths
 	void setStyle(bool bold, bool italic) {
-		if (bold && italic) {
+		if (allowSyntheticBold) {
+			// right-to-left fonts: the game's bold/italic aliases point at fonts without Arabic, so bold is emboldened
+			face          = normal_face;
+			syntheticBold = bold;
+			return;
+		}
+		syntheticBold = false;
+		if (bold && italic)
 			setBoldItalic();
-			return;
-		}
-		if (bold) {
+		else if (bold)
 			setBold();
-			return;
-		}
-		if (italic) {
+		else if (italic)
 			setItalic();
-			return;
-		}
-		setReset();
+		else
+			setReset();
 	}
 
 	int ascent();
@@ -134,7 +148,34 @@ public:
 	// that walks the game fonts -- isFontLoaded, the override tables -- can reach
 	// it, and a script asking for font 10 still gets the "missing font" path.
 	static constexpr unsigned int MonospaceSlot{10};
-	Font fonts[MonospaceSlot + 1]{};
+	// Right-to-left fonts (--rtl-font-dir, the Arabic translation's default.ttf and font1-9). Their glyphs are
+	// drawn mirrored, because that translation's Windows build flips {a:r:} text as a whole. Each file is loaded
+	// twice: RtlFlipBase+i renders flipped for {a:r:} text, RtlPlainBase+i renders as stored and only stands in
+	// for characters the game font i lacks (Arabic menu labels the translation stores pre-reversed).
+	static constexpr unsigned int RtlSlots{10};
+	static constexpr unsigned int RtlFlipBase{MonospaceSlot + 1};
+	static constexpr unsigned int RtlPlainBase{RtlFlipBase + RtlSlots};
+	// Optional alternative fonts for {a:r:} text, picked in the game's settings (rtlfontset command). They are
+	// ordinary (unmirrored) fonts listed in <lang-dir>/fonts_sets/sets.cfg ("folder scale" per line); each set may
+	// replace any of the slots and keeps its own slot numbers, so switching never needs a glyph cache reset.
+	static constexpr unsigned int RtlMaxSets{8};
+	static constexpr unsigned int RtlSetBase{RtlPlainBase + RtlSlots};
+	Font fonts[RtlSetBase + RtlMaxSets * RtlSlots]{};
+	unsigned int rtlSetCount{0};
+	int rtlActiveSet{-1}; // -1: the translation's own fonts
+	// Sets load on first use (ensureRtlSet). A set's own fontN files fill its slots; the slots it has no file for
+	// get its main font (font1) sized to the width of the translation's font in that slot, so menus keep their layout.
+	char rtlSetDirs[RtlMaxSets][PATH_MAX]{};
+	float rtlSetScales[RtlMaxSets]{};
+	bool rtlSetLoaded[RtlMaxSets]{};
+	void ensureRtlSet(unsigned int set);
+	int rtlTextScale{100}; // percent applied to {a:r:} text only (rtlfontsize)
+	// reading options for {a:r:} text (rtltextstyle)
+	bool rtlHideMarks{false}; // vowel marks (tashkeel) are not drawn
+	bool rtlJustify{false};   // lines that wrap are stretched to the full width, like a printed book
+	bool rtlBold{false};      // drawn bold
+	unsigned int fontForCodepoint(unsigned int id, bool rtlText, uint32_t codepoint);
+	void loadRtlFontSets();
 	Font user_fonts[10]{};
 	bool monospaceLoaded{false};
 	bool glyphStorageOptimisation{false};
@@ -145,6 +186,7 @@ public:
 	std::unordered_map<unsigned int, std::unordered_map<unsigned int, float>> presetSizeMultipliers;
 
 	bool loadFont(Font &f, size_t i, bool user);
+	bool loadFontFromDir(Font &f, size_t i, const char *dir);
 	bool loadMonospaceFont();
 	void initFontOverrides(const std::string &o);
 	void initFontMultiplier(const std::string &m);
@@ -156,10 +198,18 @@ public:
 	void passRoot(const char *root) {
 		copystr(fontdir, root, sizeof(fontdir));
 	}
+	void passRtlRoot(const char *root) {
+		copystr(rtlfontdir, root, sizeof(rtlfontdir));
+	}
+	void passRtlSetsRoot(const char *root) {
+		copystr(rtlsetsdir, root, sizeof(rtlsetsdir));
+	}
 	int ownInit() override;
 	int ownDeinit() override;
 	char fontdir[PATH_MAX]{};
 	char userfontdir[PATH_MAX]{};
+	char rtlfontdir[PATH_MAX]{};
+	char rtlsetsdir[PATH_MAX]{};
 	FontsController()
 	    : BaseController(this) {}
 };

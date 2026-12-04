@@ -342,6 +342,12 @@ bool ONScripter::executeInlineTextCommand(std::string &command, std::string &par
 	auto processAlignment = [](std::string & /* command */, std::string &param, Fontinfo &info) {
 		if (param[0] == 'c')
 			info.changeStyle().inlineOverrides.is_centered.set(true);
+		else if (param[0] == 'r') {
+			// Right-to-left (the Arabic translation wraps every text run in a pair of {a:r:}): the first one switches
+			// the flipped right-to-left fonts on, the second off; the override mirrors the lines (mirrorRtlLines).
+			info.changeStyle().inlineOverrides.is_rtl.set(true);
+			info.rtlText = !info.rtlText;
+		}
 		//TODO: support others?
 		return false;
 	};
@@ -726,6 +732,7 @@ void ONScripter::renderDynamicTextWindow(RenderTarget *target, RenderRect *canva
 		return;
 
 	auto blits = wndCtrl.getRegions();
+	drawTextBoxImage(src, [&]() {
 	for (const auto &blit : blits) {
 		RenderRect clip_src = blit.src;
 		RenderRect real_dst = blit.dst;
@@ -743,12 +750,35 @@ void ONScripter::renderDynamicTextWindow(RenderTarget *target, RenderRect *canva
 		if (real_dst.h > clip_src.h && clip_src.h > 0) {
 			hResize = real_dst.h / clip_src.h;
 		}
+		if (blit.flipX)
+			wResize = -wResize; // mirrored around the blit's centre (right-to-left text box)
 		if (canvas_clip_dst) {
 			if (doClipping(&real_dst, canvas_clip_dst))
 				continue;
 		}
 		gpu.copyGPUImage(src, &clip_src, &real_dst, target, coord_x, coord_y, wResize, hResize, 0, true);
 	}
+	});
+}
+
+// Draws a text box image at textBoxOpacity: faded below 100 %, drawn again (partly faded) on top above it.
+void ONScripter::drawTextBoxImage(RenderImage *image, const std::function<void()> &draw) {
+	if (textBoxOpacity == 100 || !image) {
+		draw();
+		return;
+	}
+	if (textBoxOpacity <= 0)
+		return;
+	const auto saved = image->color;
+	auto pass        = [&](int percent) {
+        const auto a = static_cast<Uint8>(std::clamp(percent, 0, 100) * 255 / 100);
+        GPU_SetRGBA(image, a, a, a, a);
+        draw();
+	};
+	pass(std::min(textBoxOpacity, 100));
+	if (textBoxOpacity > 100)
+		pass(textBoxOpacity - 100);
+	GPU_SetRGBA(image, saved.r, saved.g, saved.b, saved.a);
 }
 
 bool ONScripter::doClickEnd() {

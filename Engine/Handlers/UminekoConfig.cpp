@@ -120,6 +120,10 @@ uint32_t extendUminekoConfig(std::vector<uint8_t> &script, size_t length) {
 	const std::string_view source(reinterpret_cast<const char *>(script.data()), length);
 	if (!source.substr(0, 256).contains(";gameid UminekoPS3fication") || source.contains("\n*onsc_"))
 		return 0;
+	// The Arabic translation lays its menu out right to left (labels right, values left); these additions
+	// assume the English layout and would cover its labels, so it keeps its own menu.
+	if (source.substr(0, 256).contains(";gameid UminekoPS3ficationAr"))
+		return 0;
 
 	struct Edit {
 		size_t offset;

@@ -13,6 +13,7 @@
 #include "Engine/Core/ONScripter.hpp"
 
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <stack>
@@ -74,10 +75,38 @@ GlyphParams Fontinfo::getGlyphParams() {
 // Helper method since GlyphParams is used this way pretty often
 const GlyphValues *Fontinfo::renderUnicodeGlyph(uint32_t codepoint, bool measure) {
 	GlyphParams p = getGlyphParams();
-	p.unicode     = codepoint;
+	if (rtlText) {
+		p.is_gradient = false; // Arabic text is drawn in its plain colour: the white-to-grey gradient dims its thin strokes
+		if (fonts.rtlBold)
+			p.is_bold = true;
+		// curly quotes face the text they enclose: in a right-to-left line the opening one is drawn as the closing one
+		switch (codepoint) {
+			case 0x201C: codepoint = 0x201D; break;
+			case 0x201D: codepoint = 0x201C; break;
+			case 0x2018: codepoint = 0x2019; break;
+			case 0x2019: codepoint = 0x2018; break;
+			default: break;
+		}
+	}
+	p.unicode  = codepoint;
+	Font *font = my_font();
+	// {a:r:} text, or a character only the right-to-left fonts have, is drawn from a right-to-left slot
+	unsigned int slot = fonts.fontForCodepoint(style().font_number, rtlText, codepoint);
+	if (slot != style().font_number) {
+		font = &fonts.getFont(slot);
+		applyFontState(*font, style());
+		p.font_number = slot; // keeps these glyphs apart from the game font's in the glyph caches
+		// The translation writes some vowel marks as their spacing presentation forms (FE70-FE7E), which the
+		// translation's fonts draw without width; other fonts give them a width, leaving a gap in the word.
+		// Draw them as the combining marks (064B-0652) instead.
+		if (slot >= FontsController::RtlSetBase && codepoint >= 0xFE70 && codepoint <= 0xFE7E && codepoint % 2 == 0)
+			p.unicode = 0x064B + (codepoint - 0xFE70) / 2;
+		if (rtlText && fonts.rtlTextScale != 100) // the scaled size is part of the cache key, so no cache flush is needed
+			p.font_size = std::max(1, static_cast<int>(std::lround(p.font_size * fonts.rtlTextScale / 100.0)));
+	}
 	if (measure)
-		return ons.measureUnicodeGlyph(my_font(), &p);
-	return ons.renderUnicodeGlyph(my_font(), &p);
+		return ons.measureUnicodeGlyph(font, &p);
+	return ons.renderUnicodeGlyph(font, &p);
 }
 
 bool Fontinfo::aliasFont(FontAlias type, int from, int to) {
@@ -103,6 +132,22 @@ bool Fontinfo::aliasFont(FontAlias type, int from, int to) {
 			break;
 	}
 
+	// mirror the alias onto the right-to-left copies of these fonts
+	if (static_cast<unsigned int>(from) < FontsController::RtlSlots && static_cast<unsigned int>(to) < FontsController::RtlSlots) {
+		for (unsigned int base : {FontsController::RtlFlipBase, FontsController::RtlPlainBase}) {
+			Font &src = fonts.fonts[base + from];
+			Font &dst = fonts.fonts[base + to];
+			if (!src.loaded || !dst.loaded)
+				continue;
+			if (type == FontAlias::BoldItalic)
+				src.bold_italic_alias = dst.normal_face;
+			else if (type == FontAlias::Bold)
+				src.bold_alias = dst.normal_face;
+			else
+				src.italic_alias = dst.normal_face;
+		}
+	}
+
 	return true;
 }
 
@@ -122,7 +167,9 @@ bool Fontinfo::changeCurrentFont(unsigned int font, int preset_id) {
 
 Font *Fontinfo::my_font() {
 	auto &s = style();
-	auto &f = fonts.getFont(s.font_number, s.preset_id);
+	// {a:r:} text uses the flipped right-to-left face throughout (also for kerning)
+	unsigned int slot = rtlText ? fonts.fontForCodepoint(s.font_number, true, 0) : s.font_number;
+	auto &f           = slot == s.font_number ? fonts.getFont(s.font_number, s.preset_id) : fonts.getFont(slot);
 	applyFontState(f, s);
 	return &f;
 }
@@ -155,6 +202,7 @@ void Fontinfo::reset() {
 	changeStyle().is_italic   = false;
 	changeStyle().is_shadow   = true;
 	is_transparent            = true;
+	rtlText                   = false;
 
 	layoutData.newLineBehavior.duplicateHyphens = false;
 }
@@ -233,8 +281,15 @@ GlyphValues *Font::measureGlyph(GlyphParams *key) {
 	rv->miny          = bbox.yMin;
 	rv->maxx          = bbox.xMax;
 	rv->advance       = (actual_glyph->advance.x / 65536.0);
-	rv->faceAscender  = (face->size->metrics.ascender / 64.0);
-	rv->faceDescender = -(face->size->metrics.descender / 64.0); // make both positive
+	rv->faceAscender  = (face->size->metrics.ascender / 64.0) * lineScale;
+	rv->faceDescender = -(face->size->metrics.descender / 64.0) * lineScale; // make both positive
+	rv->fromFallbackFont = rtlFallback;
+	if (flipGlyphs) {
+		// mirrored inside the advance cell, matching renderGlyph
+		float minx = rv->minx;
+		rv->minx   = rv->advance - rv->maxx;
+		rv->maxx   = rv->advance - minx;
+	}
 
 	FT_Done_Glyph(actual_glyph);
 
@@ -310,8 +365,32 @@ GlyphValues *Font::renderGlyph(GlyphParams *key, SDL_Color fg, SDL_Color bg) {
 	rv->miny          = bmp_glyph->top - static_cast<int>(bmp_glyph->bitmap.rows);
 	rv->maxx          = bmp_glyph->left + static_cast<int>(bmp_glyph->bitmap.width);
 	rv->advance       = (actual_glyph->advance.x / 65536.0);
-	rv->faceAscender  = (face->size->metrics.ascender / 64.0);
-	rv->faceDescender = -(face->size->metrics.descender / 64.0); // make both positive
+	rv->faceAscender  = (face->size->metrics.ascender / 64.0) * lineScale;
+	rv->faceDescender = -(face->size->metrics.descender / 64.0) * lineScale; // make both positive
+	rv->fromFallbackFont = rtlFallback;
+
+	if (flipGlyphs) {
+		// The right-to-left fonts store mirrored glyphs (their Windows build flips whole lines), so each glyph is
+		// mirrored back inside its advance cell; DialogueController::mirrorRtlLines mirrors the glyph order.
+		auto flipRows = [](SDL_Surface *s) {
+			if (!s)
+				return;
+			auto *pixels = static_cast<uint8_t *>(s->pixels);
+			for (int row = 0; row < s->h; ++row) {
+				uint8_t *line = pixels + row * s->pitch;
+				std::reverse(line, line + s->w);
+			}
+		};
+		flipRows(rv->bitmap);
+		float width = rv->maxx - rv->minx;
+		float left  = rv->advance - rv->maxx;
+		if (rv->border_bitmap) {
+			flipRows(rv->border_bitmap);
+			rv->border_bitmap_offset.x = static_cast<int>(std::lround(width - rv->border_bitmap_offset.x - rv->border_bitmap->w));
+		}
+		rv->minx = left;
+		rv->maxx = left + width;
+	}
 
 	FT_Done_Glyph(actual_glyph);
 
@@ -409,6 +488,8 @@ int Font::lineskip() {
 
 void Font::setSize(int val, unsigned int id, int preset_id) {
 	val *= fonts.getMultiplier(id, preset_id);
+	if (sizeScale != 1.0f)
+		val = static_cast<int>(std::lround(val * sizeScale));
 
 	const bool activeFaceSizeMatches = face && face->size && face->size->metrics.y_ppem == val;
 	if (val != current_size || prev_face != face || !activeFaceSizeMatches) {

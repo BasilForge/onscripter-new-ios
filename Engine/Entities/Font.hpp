@@ -92,11 +92,13 @@ public:
 		cmp::optional<bool> is_fitted;
 		cmp::optional<int> wrap_limit;
 		cmp::optional<bool> startsNewRun;
+		cmp::optional<bool> is_rtl; // {a:r:} right-to-left text; applied to whole text states at layout time, never saved
 		InlineOverrides &operator|=(const InlineOverrides &o) {
 			is_centered |= o.is_centered;
 			is_fitted |= o.is_fitted;
 			wrap_limit |= o.wrap_limit;
 			startsNewRun |= o.startsNewRun;
+			is_rtl |= o.is_rtl;
 			return *this;
 		}
 	};
@@ -225,6 +227,7 @@ public:
 	int borderPadding{0}; // padding to use for DialogueController border space
 
 	bool is_transparent;
+	bool rtlText{false}; // toggled by each {a:r:}: glyphs use the flipped right-to-left fonts (never saved)
 
 	uchar3 window_color;
 

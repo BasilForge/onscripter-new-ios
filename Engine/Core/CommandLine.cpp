@@ -15,7 +15,7 @@ bool optionRequiresValue(std::string_view option) {
 	    "--musicbox-benchmark-output", "--texture-upload", "--render-self", "--texlimit",
 	    "--chunklimit", "--mouse-scrollmul", "--touch-scrollmul", "--ramlimit", "--hwdecoder",
 	    "--hwconvert", "--breakup", "--glassbreak", "--reduce-motion", "--font-overrides",
-	    "--font-multiplier", "--lang-dir", "--font-dir", "--dialogue-style", "--cursor",
+	    "--font-multiplier", "--lang-dir", "--font-dir", "--rtl-font-dir", "--dialogue-style", "--cursor",
 	    "--pad-map", "--prefer-rumble", "--system-offset-x", "--system-offset-y",
 	    "-NSDocumentRevisionsDebugMode"};
 	for (const std::string_view candidate : options)

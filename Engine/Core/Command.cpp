@@ -9,6 +9,7 @@
 
 #include "Engine/Core/ONScripter.hpp"
 #include "Engine/Components/Async.hpp"
+#include "Engine/Components/Fonts.hpp"
 #include "Engine/Components/Window.hpp"
 #include "Engine/Graphics/Common.hpp"
 #include "Engine/Layers/Media.hpp"
@@ -396,6 +397,55 @@ int ONScripter::transbtnCommand() {
 int ONScripter::textspeeddefaultCommand() {
 	errorAndExit("textspeeddefault: this command is not supported");
 
+	return RET_CONTINUE;
+}
+
+// rtlfontset n[,%count]: font for {a:r:} text from now on. 0 is the translation's own font, 1.. the sets listed in
+// <lang-dir>/fonts_sets/sets.cfg. The optional variable receives the number of sets.
+int ONScripter::rtlfontsetCommand() {
+	int n              = script_h.readInt();
+	fonts.rtlActiveSet = (n >= 1 && static_cast<unsigned int>(n) <= fonts.rtlSetCount) ? n - 1 : -1;
+	if (fonts.rtlActiveSet >= 0)
+		fonts.ensureRtlSet(static_cast<unsigned int>(fonts.rtlActiveSet));
+	if (script_h.hasMoreArgs()) {
+		script_h.readInt();
+		script_h.setInt(&script_h.current_variable, static_cast<int>(fonts.rtlSetCount));
+	}
+	return RET_CONTINUE;
+}
+
+// rtltextstyle hide_marks,justify,bold: reading options for {a:r:} text (each 0 or 1).
+int ONScripter::rtltextstyleCommand() {
+	fonts.rtlHideMarks = script_h.readInt() != 0;
+	fonts.rtlJustify   = script_h.readInt() != 0;
+	fonts.rtlBold      = script_h.readInt() != 0;
+	return RET_CONTINUE;
+}
+
+// rtlnamecolor "#RRGGBB"[,gradient]: colour of the speaker's name on {a:r:} pages; gradient 1 (default) keeps the
+// game's light-to-dark text shading on it, 0 draws it flat.
+int ONScripter::rtlnamecolorCommand() {
+	uchar3 color{0xFF, 0xD9, 0x8A};
+	readColor(&color, script_h.readStr());
+	bool gradient = script_h.hasMoreArgs() ? script_h.readInt() != 0 : true;
+	auto &current = dlgCtrl.rtlNameColor;
+	if (current.x != color.x || current.y != color.y || current.z != color.z || dlgCtrl.rtlNameGradient != gradient) {
+		current                 = color;
+		dlgCtrl.rtlNameGradient = gradient;
+		dlgCtrl.nameLayouted    = false;
+	}
+	return RET_CONTINUE;
+}
+
+// textboxopacity percent: opacity of the text box behind the dialogue (0 hidden, 100 as designed, 200 darkest).
+int ONScripter::textboxopacityCommand() {
+	textBoxOpacity = std::clamp(script_h.readInt(), 0, 200);
+	return RET_CONTINUE;
+}
+
+// rtlfontsize percent: size of {a:r:} text relative to the script's own sizes (50-200).
+int ONScripter::rtlfontsizeCommand() {
+	fonts.rtlTextScale = std::clamp(script_h.readInt(), 50, 200);
 	return RET_CONTINUE;
 }
 

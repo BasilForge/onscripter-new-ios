@@ -282,6 +282,11 @@ static std::unordered_map<HashedString, CommandFunc> func_lut{
     {"trap", &ONScripter::trapCommand},
     {"transbtn", &ONScripter::transbtnCommand},
     {"textspeeddefault", &ONScripter::textspeeddefaultCommand},
+    {"rtlfontset", &ONScripter::rtlfontsetCommand},
+    {"rtlfontsize", &ONScripter::rtlfontsizeCommand},
+    {"textboxopacity", &ONScripter::textboxopacityCommand},
+    {"rtltextstyle", &ONScripter::rtltextstyleCommand},
+    {"rtlnamecolor", &ONScripter::rtlnamecolorCommand},
     {"textspeed", &ONScripter::textspeedCommand},
     {"textshow", &ONScripter::textshowCommand},
     {"texton", &ONScripter::textonCommand},
@@ -1111,7 +1116,11 @@ int ONScripter::ownInit() {
 		if (!FileIO::accessFile(path, FileType::Directory))
 			errorAndExit("Missing language content directory");
 
-		archive_path.add(path);
+		// Language content is searched first, so a translation can replace same-named game files
+		// (the Arabic pack overlays graphics\locale_en, menu_en, fonts and videos without touching the originals).
+		DirPaths languageFirst(path);
+		languageFirst.add(archive_path);
+		archive_path = languageFirst;
 	}
 
 	sendToLog(LogLevel::Info, "save:archive_path: \"%s\"\n", archive_path.getAllPaths().c_str());
@@ -1198,6 +1207,26 @@ int ONScripter::ownInit() {
 			errorAndExit("Missing font content directory");
 
 		fonts.passRoot(path);
+	}
+	if (langdir_path[0] != '\0' && rtlfontdir_path[0] != '\0') {
+		char path[PATH_MAX];
+		std::snprintf(path, sizeof(path), "%s%s", script_path, langdir_path);
+		FileIO::terminatePath(path, sizeof(path));
+		appendstr(path, rtlfontdir_path, sizeof(path));
+		FileIO::terminatePath(path, sizeof(path));
+
+		if (!FileIO::accessFile(path, FileType::Directory))
+			errorAndExit("Missing right-to-left font directory");
+
+		fonts.passRtlRoot(path);
+
+		// optional alternative fonts offered in the settings menu: <lang-dir>/fonts_sets/
+		std::snprintf(path, sizeof(path), "%s%s", script_path, langdir_path);
+		FileIO::terminatePath(path, sizeof(path));
+		appendstr(path, "fonts_sets", sizeof(path));
+		FileIO::terminatePath(path, sizeof(path));
+		if (FileIO::accessFile(path, FileType::Directory))
+			fonts.passRtlSetsRoot(path);
 	}
 	if (fonts.init()) {
 		errorAndExit("Unable to initialize Font System", nullptr, "Init Error", true);

@@ -1384,15 +1384,22 @@ use buttons & text this way */
 	if (refresh_mode & REFRESH_WINDOW_MODE) {
 		if (wndCtrl.usingDynamicTextWindow) {
 			if (!dlgCtrl.dialogueProcessingState.active) {
-				gpu.copyGPUImage(window_gpu, nullptr, &canvas_clip_dst, target, camera.center_pos.x, camera.center_pos.y);
+				drawTextBoxImage(window_gpu, [&]() {
+					gpu.copyGPUImage(window_gpu, nullptr, &canvas_clip_dst, target, camera.center_pos.x, camera.center_pos.y);
+				});
 			} else {
 				wndCtrl.updateTextboxExtension(true);
 				renderDynamicTextWindow(target, &canvas_clip_dst, rm);
 			}
 		} else {
 			AnimationInfo *si = sentence_font_info.oldNew(rm);
-			if (si->exists)
+			if (si->exists && textBoxOpacity > 0) {
+				// a plain sentence window: its own opacity scaled by the text box opacity option
+				const int savedTrans = si->trans;
+				si->trans            = std::clamp(savedTrans * textBoxOpacity / 100, 0, 255);
 				drawToGPUTarget(target, si, rm, &script_clip_dst);
+				si->trans = savedTrans;
+			}
 		}
 	}
 

@@ -98,6 +98,8 @@ RenderRect TextWindowController::getNameBoxRegion(const RenderRect &window) {
 	if (namebox.h < box.h)
 		namebox.h = box.h;
 	namebox.x = window.x - mainRegionPadding.left;
+	if (dlgCtrl.dialogueRtl) // the whole box is mirrored: the name tab sits on the right
+		namebox.x = window.x + window.w + mainRegionPadding.right - namebox.w;
 	namebox.y = window.y - mainRegionPadding.top - reg.h - namebox.h + nameBoxExtensionRow;
 
 	return namebox;
@@ -105,7 +107,7 @@ RenderRect TextWindowController::getNameBoxRegion(const RenderRect &window) {
 
 RenderRect TextWindowController::getPrintableNameBoxRegion(const RenderRect &window) {
 	RenderRect fullSize = getNameBoxRegion(window);
-	fullSize.x += nameBoxPadding.left;
+	fullSize.x += dlgCtrl.dialogueRtl ? nameBoxPadding.right : nameBoxPadding.left; // mirrored tab swaps its sides
 	fullSize.y += nameBoxPadding.top;
 	fullSize.w -= nameBoxPadding.left + nameBoxPadding.right;
 	fullSize.h -= nameBoxPadding.top + nameBoxPadding.bottom;
@@ -162,6 +164,14 @@ BlitRegionList TextWindowController::getRegions() {
 	auto window = getExtendedWindow();
 	appendTopRegion(blits, window);
 	appendBottomRegion(blits, window);
+	if (dlgCtrl.dialogueRtl) {
+		// Right-to-left pages: mirror the composed box around its centre, so the name tab is on the right
+		float axisSum = (window.x - mainRegionPadding.left) + (window.x + window.w + mainRegionPadding.right);
+		for (auto &b : blits) {
+			b.dst.x = axisSum - b.dst.x - b.dst.w;
+			b.flipX = true;
+		}
+	}
 	return blits;
 }
 

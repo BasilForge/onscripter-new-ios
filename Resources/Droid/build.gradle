@@ -14,11 +14,11 @@ android {
     ndkVersion = '29.0.14206865'
 
     defaultConfig {
-        applicationId = 'org.umineko_project.onscripter_ru'
+        applicationId = 'org.umineko_project.onscripter_ru.arabic'
         minSdk = 30
         targetSdk = 36
-        versionCode = 10
-        versionName = '1.8'
+        versionCode = 11
+        versionName = '1.8-ar2'
     }
 
     sourceSets {

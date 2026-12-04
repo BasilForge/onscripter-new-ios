@@ -346,7 +346,7 @@ public class ONSActivity extends SDLActivity implements TouchInput.SurfaceMapper
         // graphics/../video/masked/*.m2v -- MPEG-2, which is close to free to
         // decode in software. Only the 35 H.264 movies in video/1080p are
         // expensive, they play rarely, and a 720p set ships alongside them.
-        String[] arguments = new String[] { "--root", dir.getAbsolutePath(), "--hwdecoder", "off" };
+        String[] arguments = new String[] { "--root", dir.getAbsolutePath(), "--hwdecoder", "off", "--game-script", "ar.file" };
         Diag.i(C, "handing off to engine, argv " + Arrays.toString(arguments));
         return arguments;
     }

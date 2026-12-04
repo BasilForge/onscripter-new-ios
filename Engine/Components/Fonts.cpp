@@ -29,6 +29,10 @@ bool FontsController::loadFont(Font &f, size_t i, bool user) {
 		freearr(&tmp);
 	}
 
+	return loadFontFromDir(f, i, dir);
+}
+
+bool FontsController::loadFontFromDir(Font &f, size_t i, const char *dir) {
 	const char *extensions[]{".ttf", ".otf"};
 	bool found{false};
 	size_t size{0};
@@ -219,6 +223,23 @@ int FontsController::ownInit() {
 
 	loadMonospaceFont();
 
+	if (rtlfontdir[0] != '\0') {
+		for (unsigned int i = 0; i < RtlSlots; i++) {
+			Font &flipped = fonts[RtlFlipBase + i];
+			Font &plain   = fonts[RtlPlainBase + i];
+			if (loadFontFromDir(flipped, i, rtlfontdir)) {
+				flipped.flipGlyphs         = true;
+				flipped.allowSyntheticBold = true;
+			}
+			if (loadFontFromDir(plain, i, rtlfontdir)) {
+				plain.rtlFallback        = true;
+				plain.allowSyntheticBold = true;
+			}
+		}
+		sendToLog(LogLevel::Info, "Right-to-left fonts loaded from %s\n", rtlfontdir);
+		loadRtlFontSets();
+	}
+
 	// Now need to take a basedir from default.ttf and use it as a font dir
 	copystr(fontdir, fonts[0].path.get(), sizeof(fontdir));
 	if (char *separator = std::strrchr(fontdir, DELIMITER))
@@ -352,7 +373,111 @@ int FontsController::ownDeinit() {
 	return 0;
 }
 
+// The slot that draws codepoint for game font id: inside {a:r:} text the chosen font set (for the characters it
+// has) or else the flipped right-to-left font; otherwise the game font, unless only the right-to-left font has it
+// (Arabic in menus and names), which then comes from the chosen font set too.
+unsigned int FontsController::fontForCodepoint(unsigned int id, bool rtlText, uint32_t codepoint) {
+	if (id >= RtlSlots)
+		return id;
+	if (rtlText && rtlActiveSet >= 0) {
+		// codepoint 0 asks for the face used for kerning
+		unsigned int slot = RtlSetBase + static_cast<unsigned int>(rtlActiveSet) * RtlSlots + id;
+		if (fonts[slot].loaded && (codepoint == 0 || FT_Get_Char_Index(fonts[slot].normal_face, codepoint) != 0))
+			return slot;
+	}
+	if (rtlText && fonts[RtlFlipBase + id].loaded)
+		return RtlFlipBase + id;
+	Font &plain = fonts[RtlPlainBase + id];
+	if (!rtlText && plain.loaded && codepoint > 0x7F && fonts[id].loaded &&
+	    FT_Get_Char_Index(fonts[id].normal_face, codepoint) == 0 && FT_Get_Char_Index(plain.normal_face, codepoint) != 0) {
+		if (rtlActiveSet >= 0) {
+			unsigned int slot = RtlSetBase + static_cast<unsigned int>(rtlActiveSet) * RtlSlots + id;
+			if (fonts[slot].loaded && FT_Get_Char_Index(fonts[slot].normal_face, codepoint) != 0)
+				return slot;
+		}
+		return RtlPlainBase + id;
+	}
+	return id;
+}
+
+void FontsController::loadRtlFontSets() {
+	if (rtlsetsdir[0] == '\0')
+		return;
+	char cfg[PATH_MAX];
+	std::snprintf(cfg, sizeof(cfg), "%ssets.cfg", rtlsetsdir);
+	FILE *fp = FileIO::openFile(cfg, "rb");
+	if (!fp)
+		return;
+	char line[512];
+	while (rtlSetCount < RtlMaxSets && std::fgets(line, sizeof(line), fp)) {
+		char folder[256]{};
+		float scale{1.0f};
+		if (std::sscanf(line, "%255s %f", folder, &scale) < 1 || folder[0] == '#')
+			continue;
+		char *dir = rtlSetDirs[rtlSetCount];
+		std::snprintf(dir, PATH_MAX, "%s%s", rtlsetsdir, folder);
+		FileIO::terminatePath(dir, PATH_MAX);
+		rtlSetScales[rtlSetCount] = scale > 0 ? scale : 1.0f;
+		sendToLog(LogLevel::Info, "Right-to-left font set %u: %s\n", rtlSetCount + 1, folder);
+		rtlSetCount++;
+	}
+	std::fclose(fp);
+}
+
+namespace {
+// Mean advance (in em) of the Arabic letter forms a face has, and how many it has.
+float arabicAdvance(FT_Face face, int &count) {
+	double sum{0};
+	count = 0;
+	for (uint32_t cp = 0xFE8D; cp <= 0xFEF4; cp++) {
+		FT_UInt index = FT_Get_Char_Index(face, cp);
+		if (index == 0 || FT_Load_Glyph(face, index, FT_LOAD_NO_SCALE) != 0)
+			continue;
+		sum += static_cast<double>(face->glyph->advance.x) / face->units_per_EM;
+		count++;
+	}
+	return count ? static_cast<float>(sum / count) : 0;
+}
+
+float emHeight(FT_Face face) {
+	return static_cast<float>(face->ascender - face->descender) / face->units_per_EM;
+}
+} // namespace
+
+void FontsController::ensureRtlSet(unsigned int set) {
+	if (set >= rtlSetCount || rtlSetLoaded[set])
+		return;
+	rtlSetLoaded[set] = true;
+	const char *dir   = rtlSetDirs[set];
+	const float scale = rtlSetScales[set];
+	// The set's font1 is sized (sets.cfg) to the width of the translation's font1, the dialogue font;
+	// other slots scale by how much wider or narrower the translation's font in that slot is.
+	int refCount{0};
+	const float refWidth = fonts[RtlFlipBase + 1].loaded ? arabicAdvance(fonts[RtlFlipBase + 1].normal_face, refCount) : 0;
+	for (unsigned int i = 0; i < RtlSlots; i++) {
+		const Font &ref = fonts[RtlFlipBase + i];
+		Font &f         = fonts[RtlSetBase + set * RtlSlots + i];
+		if (!ref.loaded)
+			continue;
+		float slotScale = scale;
+		if (!loadFontFromDir(f, i, dir)) {
+			int count{0};
+			const float width = arabicAdvance(ref.normal_face, count);
+			if (i == 1 || refCount == 0 || count < refCount / 2 || !loadFontFromDir(f, 1, dir))
+				continue; // the translation's font in this slot has no Arabic to replace
+			slotScale = scale * width / refWidth;
+		}
+		f.sizeScale          = slotScale;
+		f.lineScale          = emHeight(ref.normal_face) / (emHeight(f.normal_face) * slotScale);
+		f.rtlFallback        = true; // never kerned against the game fonts
+		f.allowSyntheticBold = true;
+	}
+	sendToLog(LogLevel::Info, "Right-to-left font set %u loaded from %s\n", set + 1, dir);
+}
+
 Font &FontsController::getFont(unsigned int id, int preset_id) {
+	if (id >= RtlFlipBase)
+		return fonts[id]; // right-to-left slots have no overrides
 	if (preset_id >= 0) {
 		auto m = presetFontOverrides.find(preset_id);
 		if (m != presetFontOverrides.end()) {

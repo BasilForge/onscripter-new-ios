@@ -20,6 +20,7 @@
 struct BlitData {
 	RenderRect src;
 	RenderRect dst;
+	bool flipX{false}; // drawn mirrored (right-to-left text box)
 };
 
 struct BlitRegionList {

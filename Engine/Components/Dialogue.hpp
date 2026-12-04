@@ -54,6 +54,8 @@ struct RenderBufferGlyph {
 	bool renderableGlyph{false};
 	bool renderRubyHere{false};
 	bool applyNewFontinfoHere{false};
+	float rtlX{0}; // pen position inside the piece after right-to-left mirroring (used when the piece is rtlMirrored)
+	bool hiddenMark{false}; // a vowel mark hidden by rtltextstyle: takes no room and is not drawn
 };
 
 enum DialogueRenderPass {
@@ -122,10 +124,12 @@ struct DialoguePiece {
 	VerticalSize verticalSize;
 	bool needsLayeredRenderPasses{false};
 	bool renderCommandsPrepared{false};
+	bool rtlMirrored{false}; // glyphs are drawn at RenderBufferGlyph::rtlX instead of advancing left to right
 	uint64_t renderCommandGlyphCacheGeneration{0};
 	std::array<std::vector<GlyphRenderCommand>, DialogueRenderPassCount> renderCommandPasses;
 	void resetLayoutInfo() {
 		charRenderBuffer.clear();
+		rtlMirrored = false;
 		while (fontInfos.size() > 1) fontInfos.pop_back();
 		xPxLeft = xPxRight = 0;
 		verticalSize       = {};
@@ -198,6 +202,7 @@ struct DialogueLine {
 	float horizontalResize{1.0};
 	float maxAscender{0}, maxDescender{0};
 	float2 position{0, 0}; // left edge and baseline offset
+	bool endsByWrap{false}; // the text goes on on the next line (as opposed to an explicit line break or the end)
 };
 
 // The things between @s. Used for character counting for automode wait times.
@@ -381,6 +386,9 @@ public:
 
 	std::u16string dialogueName;
 	bool nameLayouted{false};
+	bool dialogueRtl{false}; // the current dialogue is {a:r:} text: name box on the right, name in gold
+	uchar3 rtlNameColor{0xFF, 0xD9, 0x8A}; // speaker name colour on {a:r:} pages (rtlnamecolor)
+	bool rtlNameGradient{true};            // keep the game's light-to-dark text shading on that name
 
 	TextRenderingState dialogueRenderState, nameRenderState; //-V730_NOINIT
 	DialogueProcessingState dialogueProcessingState;
@@ -456,6 +464,7 @@ private:
 	DialoguePiece layoutPiece(TextRenderingState &state, std::u16string &text, Fontinfo &fontInfo, std::deque<DialoguePiece> *rubyPieces);
 	void layoutRubyPiece(DialoguePiece &mainPiece, DialoguePiece &rubyPiece, size_t rubyStartPosition, float xFinish, bool measure = false);
 	void layoutLines(TextRenderingState &state);
+	void mirrorRtlLines(TextRenderingState &state);
 	void prepareRenderCommands(TextRenderingState &state);
 	void preparePieceRenderCommands(DialoguePiece &piece);
 	void renderPiece(TextRenderingState &state, DialoguePiece &piece);

@@ -46,6 +46,9 @@ static void initFileIO() {
 #ifdef LINUX
 		// Stick to legacy name on Linux, because the users already have saves there
 		FileIO::init("ONScripter-RU", "onscripter");
+#elif defined(DROID)
+		// Arabic build: settings and saves live in <game>/ONScripter-RU-Arabic, apart from the official app (GameStorage.PROVIDER_DIR)
+		FileIO::init("ONScripter-RU-Arabic", "ONScripter-RU");
 #else
 		FileIO::init("ONScripter-RU", "ONScripter-RU");
 #endif
@@ -514,6 +517,11 @@ static void parseOptions(int argc, char **argv, bool &hasArchivePath) {
 				argv++;
 				// Note: intentionally not included in ons.ons_cfg_options, like lang-dir.
 				copystr(ons.fontdir_path, argv[0], sizeof(ons.fontdir_path));
+			} else if (!std::strcmp(argv[0] + 1, "-rtl-font-dir")) {
+				argc--;
+				argv++;
+				// Fonts for {a:r:} text and for glyphs the game fonts lack, inside lang-dir (see FontsController::fontForCodepoint).
+				copystr(ons.rtlfontdir_path, argv[0], sizeof(ons.rtlfontdir_path));
 			} else if (!std::strcmp(argv[0] + 1, "-dialogue-style")) {
 				argc--;
 				argv++;

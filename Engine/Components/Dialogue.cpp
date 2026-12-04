@@ -23,10 +23,30 @@
 #include <sstream>
 #include <locale>
 #include <cmath>
+#include <algorithm>
 
 DialogueController dlgCtrl;
 
 namespace {
+// Width reserved left of right-to-left text for the click cursor (cursor0/1.png cells are 40 px, plus a small gap).
+constexpr float RtlCursorWidth = 44;
+
+// Speaker names on right-to-left pages stand apart from the line: larger, bold, in their colour (rtlnamecolor).
+constexpr float RtlNameScale{1.1f};
+constexpr int RtlShadowOffset{2};   // drop shadow straight below Arabic text and names, on top of the script's outline
+
+// Arabic letters join: the script's 1 px character spacing would open a gap inside every word, so right-to-left
+// text and right-to-left stand-in glyphs get none.
+float joinedSpacing(Fontinfo &fontInfo, const GlyphValues *glyph) {
+	if (fontInfo.rtlText || (glyph && glyph->fromFallbackFont))
+		return 0;
+	return fontInfo.style().character_spacing;
+}
+
+bool isArabicMark(char16_t c) {
+	return (c >= 0x064B && c <= 0x0652) || c == 0x0670 || (c >= 0xFE70 && c <= 0xFE7F);
+}
+
 int computeDialogueGlyphRenderAlpha(RenderBufferGlyph &glyph) {
 	if (!glyph.fadeStart.expired())
 		return 0;
@@ -459,6 +479,20 @@ void DialogueController::layoutName() {
 	nameRenderState.tightlyFit = FIT_MODE::FIT_NONE;
 	Fontinfo fi                = ons.name_font;
 	fi.clear();
+	if (dialogueRtl) {
+		auto &style       = fi.changeStyle();
+		style.color       = rtlNameColor;
+		style.is_bold     = true;
+		if (!rtlNameGradient)
+			style.is_gradient = false;
+		style.font_size   = static_cast<int>(std::lround(style.font_size * RtlNameScale));
+		if (!style.is_shadow) {
+			style.is_shadow          = true;
+			style.shadow_distance[0] = 0;
+			style.shadow_distance[1] = RtlShadowOffset;
+			style.shadow_color       = {0, 0, 0};
+		}
+	}
 	layoutSegment(nameRenderState, dialogueName, fi);
 	layoutLines(nameRenderState);
 	getRenderingBounds(nameRenderState); // set the bounds field, window rendering will need it
@@ -467,6 +501,13 @@ void DialogueController::layoutName() {
 
 void DialogueController::layoutDialogue() {
 	//ons.printClock("renderText");
+
+	// Arabic pages ({a:r:}) mirror the text box and colour the speaker's name (see TextWindowController)
+	bool rtl = dataPart.find("{a:r:}") != std::string::npos;
+	if (rtl != dialogueRtl) {
+		dialogueRtl  = rtl;
+		nameLayouted = false;
+	}
 
 	if (!nameLayouted && !dialogueName.empty())
 		layoutName();
@@ -658,6 +699,8 @@ void DialogueController::layoutLines(TextRenderingState &state) {
 		for (auto *piecePtr : line.rubyPieces) positionPiece(piecePtr);
 	}
 
+	mirrorRtlLines(state);
+
 	// Set cursor positions
 	for (auto &segment : state.segments) {
 		DialoguePiece *lastPiece{nullptr};
@@ -667,10 +710,205 @@ void DialogueController::layoutLines(TextRenderingState &state) {
 			continue;
 		segment.cursorPosition.x = lastPiece->position.x + lastPiece->position.w - (lastPiece->borderPadding * 2);
 		segment.cursorPosition.y = lastPiece->position.y + lastPiece->baseline;
+		if (lastPiece->rtlMirrored) {
+			// Right-to-left text ends at its left edge: put the click cursor (a 40 px cell) just left of the last glyph.
+			float lastPen{0};
+			bool found{false};
+			for (auto &r : lastPiece->charRenderBuffer)
+				if (!r.renderRubyHere && !r.applyNewFontinfoHere) {
+					lastPen = r.rtlX;
+					found   = true;
+				}
+			float pad                = state.shiftSpriteDrawByBorderPadding ? lastPiece->borderPadding : 0;
+			float leftEdge           = lastPiece->position.x + lastPiece->horizontalResize * (pad + (found ? lastPen : 0));
+			segment.cursorPosition.x = leftEdge - RtlCursorWidth;
+		}
 	}
 
 	if (&state == &dialogueRenderState || &state == &nameRenderState)
 		prepareRenderCommands(state);
+}
+
+// Right-to-left text ({a:r:}, used by the Arabic Umineko translation). That script stores Arabic in logical order as
+// pre-shaped presentation forms, and (like its own Windows build) expects each displayed line to be mirrored as a
+// whole: glyph order reversed and the line right-aligned in the wrap area. Numbers and Latin words in it are already
+// stored reversed, so no bidi run reordering happens here. The glyphs themselves come from flipped fonts (Fontinfo::rtlText).
+// Any {a:r:} in a text state makes it right-to-left. Its lines with right-to-left text are mirrored; its other lines
+// (untagged text, which the script stores in visual order, like the speaker name above a backlog entry) are only
+// moved to the mirrored place, keeping their glyph order.
+void DialogueController::mirrorRtlLines(TextRenderingState &state) {
+	bool rtl{false};
+	for (auto *piece : state.getPieces(true)) {
+		if (piece->inlineOverrides.is_rtl.get(false)) {
+			rtl = true;
+			break;
+		}
+	}
+	if (!rtl)
+		return;
+
+	// Pen position of every glyph inside its piece, stepped exactly like preparePieceRenderCommands; returns the total advance.
+	std::vector<float> pens;
+	auto measurePiece = [&](DialoguePiece &piece) -> float {
+		pens.assign(piece.charRenderBuffer.size() + 1, 0);
+		float x  = 0;
+		auto fit = piece.fontInfos.begin();
+		for (size_t i = 0; i < piece.charRenderBuffer.size(); ++i) {
+			RenderBufferGlyph &r = piece.charRenderBuffer[i];
+			pens[i]              = x;
+			if (r.renderRubyHere)
+				continue;
+			if (r.applyNewFontinfoHere) {
+				++fit;
+				continue;
+			}
+			if (r.hiddenMark)
+				continue;
+			x += r.layoutData.prevCharIndex && !r.gv->fromFallbackFont ? fit->my_font()->kerning(r.layoutData.prevCharIndex, r.gv->ftCharIndexCache) : 0;
+			x += joinedSpacing(*fit, r.gv);
+			x += r.gv->advance;
+		}
+		pens.back() = x;
+		return x;
+	};
+
+	auto rtlPiece = [](DialoguePiece *piece) {
+		return piece->inlineOverrides.is_rtl.get(false) ||
+		       std::any_of(piece->fontInfos.begin(), piece->fontInfos.end(), [](const Fontinfo &fi) { return fi.rtlText; });
+	};
+
+	for (auto &line : state.lines) {
+		auto linePieces = line.getPieces(true);
+		if (linePieces.empty())
+			continue;
+
+		// The line's own pen extent [lo, hi]
+		float lo{0}, hi{0};
+		bool first{true};
+		for (auto *piece : linePieces) {
+			float pad   = state.shiftSpriteDrawByBorderPadding ? piece->borderPadding : 0;
+			float start = piece->position.x + piece->horizontalResize * pad;
+			float end   = start + piece->horizontalResize * measurePiece(*piece);
+			lo          = first ? std::min(start, end) : std::min({lo, start, end});
+			hi          = first ? std::max(start, end) : std::max({hi, start, end});
+			first       = false;
+		}
+
+		// Mirror axis: the wrap area [left, left + wrap_limit], or the line's own extent when nothing wraps.
+		Fontinfo &backFi = line.pieces.empty() ? linePieces.back()->getPostFontInfo() : line.pieces.back()->getPostFontInfo();
+		int wrapLimit    = line.inlineOverrides.wrap_limit.get(backFi.style().wrap_limit);
+		float axisSum{lo + hi};
+		if (wrapLimit > 0) {
+			float left = static_cast<float>(linePieces.front()->getPreFontInfo().top_xy[0]);
+			axisSum    = left + left + wrapLimit;
+		}
+
+		if (std::none_of(linePieces.begin(), linePieces.end(), rtlPiece)) {
+			float shift = axisSum - lo - hi;
+			for (auto *piece : linePieces) {
+				piece->position.x += shift;
+				piece->renderCommandsPrepared = false;
+			}
+			continue;
+		}
+
+		struct PieceSpan {
+			DialoguePiece *piece;
+			std::vector<float> pens; // glyph pens inside the piece (with justification space added)
+			float total, start, hr, pad;
+		};
+		std::vector<PieceSpan> spans;
+		spans.reserve(linePieces.size());
+		for (auto *piece : linePieces) {
+			float total = measurePiece(*piece);
+			float hr    = piece->horizontalResize;
+			float pad   = state.shiftSpriteDrawByBorderPadding ? piece->borderPadding : 0;
+			spans.push_back({piece, pens, total, piece->position.x + hr * pad, hr, pad});
+		}
+		auto realGlyph = [](const RenderBufferGlyph &r) { return !r.renderRubyHere && !r.applyNewFontinfoHere; };
+
+		// Justified text (rtltextstyle): a line that wraps is stretched to the full wrap width by widening the spaces
+		// between its words, like a printed book. The last line of a paragraph stays as it is.
+		if (fonts.rtlJustify && line.endsByWrap && wrapLimit > 0) {
+			struct Cell {
+				size_t span, index;
+				bool space;
+				float left, right;
+			};
+			std::vector<Cell> cells;
+			for (size_t s = 0; s < spans.size(); s++) {
+				auto &buf = spans[s].piece->charRenderBuffer;
+				for (size_t i = 0; i < buf.size(); i++) {
+					if (!realGlyph(buf[i]) || buf[i].hiddenMark)
+						continue;
+					float end = spans[s].total;
+					for (size_t j = i + 1; j < buf.size(); ++j)
+						if (realGlyph(buf[j])) {
+							end = spans[s].pens[j];
+							break;
+						}
+					bool space = buf[i].codepoint == u' ' || buf[i].codepoint == 0x3000;
+					cells.push_back({s, i, space, spans[s].start + spans[s].hr * spans[s].pens[i], spans[s].start + spans[s].hr * end});
+				}
+			}
+			size_t first = 0, last = cells.size();
+			while (first < cells.size() && cells[first].space) first++;
+			while (last > first && cells[last - 1].space) last--;
+			size_t spaces = 0;
+			for (size_t c = first; c < last; c++) spaces += cells[c].space;
+			float left  = static_cast<float>(linePieces.front()->getPreFontInfo().top_xy[0]);
+			float extra = last > first ? left + wrapLimit - cells[last - 1].right : 0;
+			// only modest stretching: a line that would need huge gaps is left ragged
+			if (spaces > 0 && extra > 0 && extra < wrapLimit * 0.2f) {
+				float each = extra / spaces;
+				float carried{0}; // added by spaces of earlier pieces
+				for (size_t s = 0; s < spans.size(); s++) {
+					auto &sp = spans[s];
+					float added{0};
+					std::vector<float> pens2(sp.pens.size());
+					for (size_t i = 0; i < sp.pens.size(); i++) {
+						pens2[i] = sp.pens[i] + added;
+						if (i + 1 < sp.pens.size()) {
+							for (size_t c = first; c < last; c++)
+								if (cells[c].space && cells[c].span == s && cells[c].index == i) {
+									added += each;
+									break;
+								}
+						}
+					}
+					sp.start += sp.hr * carried;
+					sp.pens = std::move(pens2);
+					sp.total += added;
+					sp.piece->position.w += sp.hr * added;
+					carried += added;
+				}
+			}
+		}
+
+		for (auto &sp : spans) {
+			DialoguePiece *piece = sp.piece;
+			float total          = sp.total;
+			// The piece's pen span [start, start + hr*total] reflects to [axisSum - start - hr*total, axisSum - start].
+			piece->position.x = axisSum - sp.start - sp.hr * total - sp.hr * sp.pad;
+
+			for (size_t i = 0; i < piece->charRenderBuffer.size(); ++i) {
+				RenderBufferGlyph &r = piece->charRenderBuffer[i];
+				if (!realGlyph(r))
+					continue;
+				// next pen (end of this glyph's cell): the following real glyph's pen, or the total
+				float end = total;
+				for (size_t j = i + 1; j < piece->charRenderBuffer.size(); ++j) {
+					if (realGlyph(piece->charRenderBuffer[j])) {
+						end = sp.pens[j];
+						break;
+					}
+				}
+				r.rtlX = total - end;
+			}
+			piece->rtlMirrored = true;
+			piece->renderCommandsPrepared = false;
+		}
+	}
 }
 
 void DialogueController::getRenderingBounds(TextRenderingState &state, bool visiblePiecesOnly) {
@@ -961,6 +1199,7 @@ DialoguePiece DialogueController::layoutPiece(TextRenderingState &state, std::u1
 	if (!fittedSomething) {
 		p.resetLayoutInfo();
 		fontInfo.newLine();
+		state.lines.back().endsByWrap = true;
 		state.lines.emplace_back();
 		p.setPreFontInfo(fontInfo);
 		p.xPxLeft               = fontInfo.layoutData.xPxLeft;
@@ -1113,21 +1352,27 @@ void DialogueController::preparePieceRenderCommands(DialoguePiece &piece) {
 				shadowFont.unset();
 				continue;
 			}
+			if (r.hiddenMark)
+				continue;
 
 			Fontinfo &fontInfo             = *fiIterator;
 			const GlyphValues *layoutGlyph = r.gv;
 			const auto &style              = fontInfo.style();
+			if (piece.rtlMirrored)
+				x = r.rtlX; // right-to-left lines place each glyph at its mirrored pen (see mirrorRtlLines)
 
-			if (style.is_shadow) {
+			// Arabic text always gets a drop shadow (black, unless the script set its own shadow)
+			const bool rtlShadow = fontInfo.rtlText && !style.is_shadow;
+			if (style.is_shadow || rtlShadow) {
 				if (!shadowFont.has()) {
 					shadowFont.set(fontInfo);
 					auto &shadowStyle        = shadowFont.get().changeStyle();
-					shadowStyle.color        = shadowStyle.shadow_color;
-					shadowStyle.border_color = shadowStyle.shadow_color;
+					shadowStyle.color        = rtlShadow ? uchar3{0, 0, 0} : shadowStyle.shadow_color;
+					shadowStyle.border_color = shadowStyle.color;
 				}
 				const GlyphValues *shadowGlyph = shadowFont.get().renderUnicodeGlyph(r.codepoint);
-				const float shadowX            = style.shadow_distance[0];
-				const float shadowY            = style.shadow_distance[1];
+				const float shadowX            = rtlShadow ? 0 : style.shadow_distance[0];
+				const float shadowY            = rtlShadow ? RtlShadowOffset : style.shadow_distance[1];
 				if (style.is_border) {
 					queueCommand(DialogueShadowBorder, glyphIndex, shadowGlyph,
 					             x + shadowGlyph->minx + shadowGlyph->border_bitmap_offset.x + shadowX,
@@ -1152,8 +1397,8 @@ void DialogueController::preparePieceRenderCommands(DialoguePiece &piece) {
 			             piece.baseline - glyph->maxy,
 			             false);
 
-			x += r.layoutData.prevCharIndex ? fontInfo.my_font()->kerning(r.layoutData.prevCharIndex, layoutGlyph->ftCharIndexCache) : 0;
-			x += fontInfo.style().character_spacing;
+			x += r.layoutData.prevCharIndex && !layoutGlyph->fromFallbackFont ? fontInfo.my_font()->kerning(r.layoutData.prevCharIndex, layoutGlyph->ftCharIndexCache) : 0;
+			x += joinedSpacing(fontInfo, layoutGlyph);
 			x += layoutGlyph->advance;
 		}
 
@@ -1574,8 +1819,15 @@ void DialogueController::addCharToRenderBuffer(DialoguePiece &piece, char16_t co
 	r.gv                 = glyph;
 	r.renderableGlyph    = !measure;
 
-	plus = fontInfo.layoutData.prevCharIndex ? fontInfo.my_font()->kerning(fontInfo.layoutData.prevCharIndex, glyph->ftCharIndexCache) : 0;
-	plus += fontInfo.style().character_spacing;
+	// a vowel mark hidden by rtltextstyle stays in the buffer (character counts, reveal timing) but takes no room
+	if (fontInfo.rtlText && fonts.rtlHideMarks && isArabicMark(codepoint)) {
+		r.hiddenMark = true;
+		return;
+	}
+
+	// a stand-in glyph from a right-to-left font is never kerned against the game font's glyphs (other face)
+	plus = fontInfo.layoutData.prevCharIndex && !glyph->fromFallbackFont ? fontInfo.my_font()->kerning(fontInfo.layoutData.prevCharIndex, glyph->ftCharIndexCache) : 0;
+	plus += joinedSpacing(fontInfo, glyph);
 	plus += glyph->advance;
 	fontInfo.layoutData.xPxLeft += plus;
 	fontInfo.layoutData.xPxRight = std::ceil(fontInfo.layoutData.xPxLeft - glyph->advance + glyph->maxx);
@@ -1590,7 +1842,7 @@ void DialogueController::addCharToRenderBuffer(DialoguePiece &piece, char16_t co
 		piece.verticalSize.maxDescend = faceDescender;
 
 	fontInfo.layoutData.last_printed_codepoint = codepoint;
-	fontInfo.layoutData.prevCharIndex          = glyph->ftCharIndexCache;
+	fontInfo.layoutData.prevCharIndex          = glyph->fromFallbackFont ? 0 : glyph->ftCharIndexCache;
 }
 
 void DialogueController::setDialogueActive(bool active) {

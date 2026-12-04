@@ -39,6 +39,7 @@
 #include <string>
 #include <sstream>
 #include <algorithm>
+#include <functional>
 #include <array>
 #include <unordered_map>
 #include <deque>
@@ -152,6 +153,7 @@ public:
 	char ons_cfg_path[PATH_MAX]{};
 	char langdir_path[PATH_MAX]{};
 	char fontdir_path[PATH_MAX]{};
+	char rtlfontdir_path[PATH_MAX]{}; // right-to-left (Arabic) fonts inside lang-dir, loaded next to the game fonts
 	ScriptLanguage script_language{ScriptLanguage::English};
 	//That's a feature duplication
 	//TODO: make this an <enum_opt_id, val> map with a const
@@ -393,6 +395,11 @@ public:
 	int transbtnCommand();
 	int textspeeddefaultCommand();
 	int textspeedCommand();
+	int rtlfontsetCommand();
+	int rtlfontsizeCommand();
+	int textboxopacityCommand();
+	int rtltextstyleCommand();
+	int rtlnamecolorCommand();
 	int textshowCommand();
 	int textonCommand();
 	int textoffCommand();
@@ -905,6 +912,10 @@ public:
 #endif
 	RenderImage *text_gpu{nullptr};   // Contains rendered text after dlgCtrl is deactivated
 	RenderImage *window_gpu{nullptr}; // Contains old text window if dlgCtrl is deactivated and wndCtrl is on
+	// Text box opacity in percent (textboxopacity): 100 draws it as designed, 0 hides it, up to 200 darkens it
+	// (drawn a second time on top). The text itself is unaffected.
+	int textBoxOpacity{100};
+	void drawTextBoxImage(RenderImage *image, const std::function<void()> &draw);
 	RenderImage *cursor_gpu{nullptr};
 
 	RenderTarget *screen_target{nullptr};

@@ -47,6 +47,7 @@ GlyphValues::GlyphValues(const GlyphValues &orig) {
 	faceAscender  = orig.faceAscender;
 	faceDescender = orig.faceDescender;
 	ftCharIndexCache = orig.ftCharIndexCache;
+	fromFallbackFont = orig.fromFallbackFont;
 
 	glyph_pos  = orig.glyph_pos;
 	border_pos = orig.border_pos;

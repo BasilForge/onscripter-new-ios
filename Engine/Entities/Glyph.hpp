@@ -55,6 +55,7 @@ public:
 	//I don't like having this block here, but a unified Glyph class is worth it
 	float minx{0}, maxx{0}, miny{0}, maxy{0}, advance{0}, faceAscender{0}, faceDescender{0};
 	unsigned int ftCharIndexCache{0};
+	bool fromFallbackFont{false}; // drawn by a right-to-left stand-in font: never kerned against its neighbours
 
 	bool buildGPUImage(bool border = false, GlyphAtlasController *atlas = nullptr);
 	bool buildGPUImages(GlyphAtlasController *atlas = nullptr);

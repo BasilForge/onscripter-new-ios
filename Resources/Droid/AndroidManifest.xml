@@ -27,7 +27,7 @@
 
     <application
         android:name=".ONSApplication"
-        android:label="onscripter-new"
+        android:label="Umineko"
         android:icon="@drawable/ic_launcher"
         android:allowBackup="false"
         android:theme="@style/Theme.ONScripterRU"
@@ -37,7 +37,7 @@
 
         <activity
             android:name=".SetupActivity"
-            android:label="onscripter-new"
+            android:label="Umineko"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -51,7 +51,7 @@
         <!-- Shown after a crash; excluded from recents so it is not resumed later. -->
         <activity
             android:name=".CrashActivity"
-            android:label="onscripter-new"
+            android:label="Umineko"
             android:excludeFromRecents="true"
             android:process=":crash"
             android:exported="false" />
@@ -71,7 +71,7 @@
         -->
         <activity
             android:name=".ONSActivity"
-            android:label="onscripter-new"
+            android:label="Umineko"
             android:alwaysRetainTaskState="true"
             android:launchMode="singleTask"
             android:configChanges="layoutDirection|locale|fontScale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"

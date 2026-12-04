@@ -31,7 +31,7 @@ final class GameStorage {
     private static final String KEY_ROOT = "game_root";
 
     /** Subdirectory used for the app-scoped fallback locations. */
-    static final String PROVIDER_DIR = "ONScripter-RU";
+    static final String PROVIDER_DIR = "ONScripter-RU-Arabic"; // Arabic build: kept apart from the official app's ONScripter-RU
 
     private GameStorage() {
     }
