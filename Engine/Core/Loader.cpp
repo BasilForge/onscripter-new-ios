@@ -840,6 +840,8 @@ int main(int argc, char **argv) {
 	// Documents and pass what ONSActivity passes on Android.
 	static std::vector<std::string> iosArguments;
 	static std::vector<char *> iosArgv;
+	// Logged after the log moves to out.txt (--use-logfile), or it would be lost.
+	char iosLauncherLog[PATH_MAX + 128];
 	{
 		const std::filesystem::path documents = FileIO::getLaunchDir();
 		const auto root                       = IOSLauncher::findGameRoot(documents);
@@ -854,8 +856,8 @@ int main(int argc, char **argv) {
 		}
 		const size_t imported = IOSLauncher::importRetroidSaves(*root, documents / "SaveData");
 		const bool excluded   = IOSLauncher::excludeFromBackup(*root);
-		sendToLog(LogLevel::Info, "iOS launcher: game at %s, %zu Retroid save files imported, backup exclusion %s\n",
-		          root->string().c_str(), imported, excluded ? "set" : "failed");
+		std::snprintf(iosLauncherLog, sizeof(iosLauncherLog), "iOS launcher: game at %s, %zu Retroid save files imported, backup exclusion %s\n",
+		              root->string().c_str(), imported, excluded ? "set" : "failed");
 		iosArguments.emplace_back(argc > 0 && argv[0] ? argv[0] : "onscripter-new");
 		for (auto &argument : IOSLauncher::engineArguments(*root))
 			iosArguments.push_back(std::move(argument));
@@ -968,6 +970,9 @@ int main(int argc, char **argv) {
 	}
 
 	sendToLog(LogLevel::Info, "Available crash reporter features error code %d\n", crashReporterError);
+#ifdef IOS
+	sendToLog(LogLevel::Info, "%s", iosLauncherLog);
+#endif
 
 	// ONScripter is based on a set of dependent controllers that are
 	// initialised and deinitialised in a defined order. The deinitialisation

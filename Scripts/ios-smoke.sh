@@ -118,7 +118,8 @@ expect() {
   grep -qF "$1" <<<"$logs" || fail "the log has no '$1'"
 }
 expect "/Documents/SmokeGame, "
-expect "Found script file!"
+expect "/SmokeGame/language_ar/:" # default.cfg read (lang-dir)
+expect "/SaveData/iOSSmokeTest/:" # script.file read (its ;gameid names the save folder)
 expect "lifecycle watch registered: 1"
 expect "lifecycle watch: will enter foreground"
 
