@@ -18,6 +18,13 @@
 #include "Resources/Support/Version.hpp"
 
 #include <unistd.h>
+#ifdef IOS
+#include "Engine/Core/IOSLauncher.hpp"
+#include <filesystem>
+#include <string>
+// Renames main below to SDL_main and supplies the real main, which starts UIApplicationMain.
+#include <SDL3/SDL_main.h>
+#endif
 #ifdef WIN32
 #include <windows.h>
 extern "C" {
@@ -675,10 +682,11 @@ static bool initWithPath(const char *path, bool &hasArchivePath) {
 
 		// We will create the configuration file if necessary
 		if (ons.ons_cfg_path[0] == '\0') {
-#ifdef DROID
+#if defined(DROID) || defined(IOS)
 			// script_path may not be available for write access, starting with 4.4.2.
 			// http://www.chainfire.eu/articles/113/Is_Google_blocking_apps_writing_to_SD_cards_/
 			// For this reason we default to launch dir for storage options.
+			// On iOS the game folder is excluded from backup, so settings belong in Documents.
 			copystr(ons.ons_cfg_path, FileIO::getLaunchDir(), PATH_MAX);
 #else
 			copystr(ons.ons_cfg_path, ons.script_path, PATH_MAX);
@@ -826,6 +834,38 @@ int main(int argc, char **argv) {
 #endif
 
 	requestHighMemoryUsage();
+
+#ifdef IOS
+	// iOS has no launcher activity: find the game folder the user copied into
+	// Documents and pass what ONSActivity passes on Android.
+	static std::vector<std::string> iosArguments;
+	static std::vector<char *> iosArgv;
+	{
+		const std::filesystem::path documents = FileIO::getLaunchDir();
+		const auto root                       = IOSLauncher::findGameRoot(documents);
+		if (!root) {
+			SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Umineko",
+			                         "ما لقيت ملفات اللعبة.\n"
+			                         "انسخ مجلد Umineko كامل لمجلد التطبيق (تطبيق الملفات ← على الآيفون ← Umineko)، وبعدها افتح التطبيق مرة ثانية.\n\n"
+			                         "Game files not found.\n"
+			                         "Copy the whole Umineko folder into this app's folder (Files → On My iPhone → Umineko), then open the app again.",
+			                         nullptr);
+			return 0;
+		}
+		const size_t imported = IOSLauncher::importRetroidSaves(*root, documents / "SaveData");
+		const bool excluded   = IOSLauncher::excludeFromBackup(*root);
+		sendToLog(LogLevel::Info, "iOS launcher: game at %s, %zu Retroid save files imported, backup exclusion %s\n",
+		          root->string().c_str(), imported, excluded ? "set" : "failed");
+		iosArguments.emplace_back(argc > 0 && argv[0] ? argv[0] : "onscripter-new");
+		for (auto &argument : IOSLauncher::engineArguments(*root))
+			iosArguments.push_back(std::move(argument));
+		for (auto &argument : iosArguments)
+			iosArgv.push_back(argument.data());
+		iosArgv.push_back(nullptr);
+		argc = static_cast<int>(iosArguments.size());
+		argv = iosArgv.data();
+	}
+#endif
 
 	bool hasArchivePath = false;
 	bool works          = false;

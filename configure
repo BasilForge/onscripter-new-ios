@@ -119,6 +119,8 @@ MACOSX_DEPLOYMENT_TARGET=14.0
 DROID_BUILD=false
 DROID_ARCH=arm64
 DROID_TOOLCHAIN=""
+IOS_BUILD=""
+IOS_DEPLOYMENT_TARGET=16.0
 SDL3_RUNTIME_SHADERC=false
 CROSS_TRIPLE=""
 TOOLCHAIN_PREFIX=""
@@ -202,6 +204,10 @@ do
         DROID_TOOLCHAIN="$arg"
         TOOLCHAIN_PREFIX="${DROID_TOOLCHAIN}/bin/"
         ;;
+      --ios | -ios)
+        IOS_BUILD=device ;;
+      --ios-simulator | -ios-simulator)
+        IOS_BUILD=simulator ;;
       --sdl3-renderer | -sdl3-renderer)
         # Kept as a no-op for older build scripts; SDL3 is the only renderer path.
         ;;
@@ -248,6 +254,8 @@ do
 	  --droid-build            build for droid
 	  --droid-arch=ARCH        build for droid arch: arm64|x86_64 (default is arm64)
 	  --droid-toolchain=DIR    path to droid toolchain (default is auto)
+	  --ios                    build for iOS devices (arm64, macOS host with Xcode)
+	  --ios-simulator          build for the arm64 iOS simulator
 	  --sdl3-runtime-shaderc   enable runtime GLSL-to-SPIR-V through shaderc
 	  --cross=TRIPLE           cross compilation triple
 	  --embed-path=EMBED       path to compiled embed binary (default is target compile)
@@ -325,6 +333,10 @@ if [ "$CROSS_TRIPLE" != "" ]; then
 elif $DROID_BUILD; then
   PLATFORM="droid-$(cat $DROID_TOOLCHAIN/triple)"
   COMPILER_PREFIX="${TOOLCHAIN_PREFIX}$(cat $DROID_TOOLCHAIN/triple)-"
+elif [ "$IOS_BUILD" == "device" ]; then
+  PLATFORM="arm64-apple-ios$IOS_DEPLOYMENT_TARGET"
+elif [ "$IOS_BUILD" == "simulator" ]; then
+  PLATFORM="arm64-apple-ios$IOS_DEPLOYMENT_TARGET-simulator"
 else
   chmod +x Scripts/config.guess Scripts/config.sub
   PLATFORM=$(./Scripts/config.guess)
@@ -337,6 +349,8 @@ SYS=Posix
 POSIX=Vanilla
 case "$PLATFORM" in
 *mingw*)   echo "MinGW";    SYS=MinGW ;;
+*apple-ios*-simulator) echo "iOS simulator"; SYS=iOSSimulator ;;
+*apple-ios*) echo "iOS";    SYS=iOS ;;
 *darwin*)  echo "macOS";    SYS=MacOSX ;;
 *droid*)   echo "Droid";    SYS=Droid ;;
 *linux*)   echo "Linux";    POSIX=Linux ;;
@@ -362,7 +376,7 @@ case "$PLATFORM" in
 *)         echo "unknown";;
 esac
 
-if [ "$SYS" == "MacOSX" ]; then
+if [ "$SYS" == "MacOSX" ] || [ "$SYS" == "iOS" ] || [ "$SYS" == "iOSSimulator" ]; then
   DEFAULT_CC="$DEFAULT_MACOSX_CC"
 elif [ "$SYS" == "Droid" ]; then
   DEFAULT_CC="$DEFAULT_DROID_CC"
@@ -592,6 +606,7 @@ Posix)  EXE=     ; OBJ=.o ; LIB=.a ; W32= ;;
 MacOSX) EXE=     ; OBJ=.o ; LIB=.a ; W32= ;;
 MinGW)  EXE=.exe ; OBJ=.o ; LIB=.a ; W32=true ;;
 Droid)  EXE=     ; OBJ=.o ; LIB=.a ; W32= ;;
+iOS|iOSSimulator) EXE= ; OBJ=.o ; LIB=.a ; W32= ;;
 *)      echo "error"
         echo "Found an unsupported system $SYS!"
         exit 1
@@ -602,6 +617,22 @@ esac
 EXTRAOSCFLAGS="$EXTRAOSCFLAGS -DOV_EXCLUDE_STATIC_CALLBACKS"
 
 case "$CXX_TMP:$SYS" in
+  Apple*:"iOS" | Apple*:"iOSSimulator" | *clang*:"iOS" | *clang*:"iOSSimulator")
+    # Cross build on a macOS host: the target and SDK travel in the flags, so
+    # the host clang/clang++ names (and the configure probes) stay unchanged.
+    IOS_SDK_NAME=iphoneos
+    IOS_TARGET="arm64-apple-ios$IOS_DEPLOYMENT_TARGET"
+    if [ "$SYS" == "iOSSimulator" ]; then
+      IOS_SDK_NAME=iphonesimulator
+      IOS_TARGET="$IOS_TARGET-simulator"
+    fi
+    IOS_SYSROOT="$(xcrun --sdk $IOS_SDK_NAME --show-sdk-path)"
+    CXXSTD="$CXXSTD -stdlib=libc++"
+    EXTRACFLAGS="$EXTRACFLAGS -target $IOS_TARGET -isysroot $IOS_SYSROOT"
+    EXTRALDFLAGS="$EXTRALDFLAGS -target $IOS_TARGET -isysroot $IOS_SYSROOT"
+    EXTRAOSCFLAGS="$EXTRAOSCFLAGS -DIOS -DDISABLE_OBJC"
+    EXTRAOSLDFLAGS="$EXTRAOSLDFLAGS -stdlib=libc++ -Wl,-framework,VideoToolbox -Wl,-framework,CoreMedia -Wl,-framework,CoreFoundation"
+  ;;
   clang*:"MacOSX")
     CXXSTD="$CXXSTD -stdlib=libc++"
     EXTRACFLAGS="$EXTRACFLAGS -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
@@ -720,6 +751,12 @@ if [ "$CROSS_TRIPLE" != "" ]; then
 elif [ "$SYS" == "Droid" ]; then
   ONS_PKG_OPTS="-g $DROID_TOOLCHAIN"
   echo "onscrlib droid"
+elif [ "$SYS" == "iOS" ]; then
+  ONS_PKG_OPTS="-i -m $IOS_DEPLOYMENT_TARGET"
+  echo "onscrlib ios"
+elif [ "$SYS" == "iOSSimulator" ]; then
+  ONS_PKG_OPTS="-S -m $IOS_DEPLOYMENT_TARGET"
+  echo "onscrlib ios simulator"
 else
   if [ "$SYS" == "MacOSX" ]; then
     ONS_PKG_OPTS="-a ${ARCH/aarch64/arm64} -m $MACOSX_DEPLOYMENT_TARGET"
@@ -769,6 +806,9 @@ if [ "$SYS" == "Droid" ]; then
   # Modern Android NDKs provide the required runtime unwind support. The old
   # custom libunwind archives are no longer built or linked.
   LINKunwind=""
+elif [ "$SYS" == "iOS" ] || [ "$SYS" == "iOSSimulator" ]; then
+  # onscrlib builds no libusb for iOS, and Joystick.hpp only uses it on desktops.
+  LINKusb=""
 else
 	genlink usb -1.0
 fi
@@ -988,6 +1028,8 @@ if [ "$SYS" == "Droid" ]; then
   SOURCES+=('Support/Droid/DroidProfile.cpp')
 elif [ "$SYS" == "MinGW" ]; then
   SOURCES+=('Resources/Support/WinRes.rc.in')
+elif [ "$SYS" == "iOS" ] || [ "$SYS" == "iOSSimulator" ]; then
+  SOURCES+=('Engine/Core/IOSLauncher.cpp')
 fi
 
 OBJECTS="ONSCRIPTER_OBJS ="

@@ -69,6 +69,10 @@ add_ons_test(command_line_tests
 	CommandLineTests.cpp
 	"${ONS_SOURCE_ROOT}/Engine/Core/CommandLine.cpp"
 )
+add_ons_test(ios_launcher_tests
+	IOSLauncherTests.cpp
+	"${ONS_SOURCE_ROOT}/Engine/Core/IOSLauncher.cpp"
+)
 add_ons_test(serialized_data_tests SerializedDataTests.cpp)
 add_ons_test(slre_tests
 	SlreTests.cpp
