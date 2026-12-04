@@ -102,6 +102,9 @@ public:
 	void translateRendering(float &x, float &y, RenderRect *&clip);
 	void translateWindowToScriptCoords(int &x, int &y);
 	void translateScriptToWindowCoords(int &x, int &y);
+	SDL_Window *sdlWindow() const {
+		return window;
+	}
 
 	void applyDimensions(int rw, int rh, int cw, int ch, int dw);
 #if defined(DROID)

@@ -9,6 +9,11 @@
 
 #pragma once
 
+#if defined(IOS)
+	#include <atomic>
+	#include <cstdint>
+#endif
+
 #if defined(ONS_USE_SDL3)
 	#ifndef SDL_ENABLE_OLD_NAMES
 		#define SDL_ENABLE_OLD_NAMES 1
@@ -75,8 +80,27 @@ inline SDL_FingerID onsTouchFingerId(const SDL_TouchFingerEvent &event) {
 #endif
 }
 
+#if defined(IOS)
+// iPhone has no pointer, and SDL_GetMouseState only follows the mouse events SDL
+// generates itself, not the ones the touch recogniser pushes. The recogniser
+// publishes where it last moved the pointer instead, in window points, x and y
+// packed together so a reader never sees half a move.
+inline std::atomic<uint64_t> onsTouchPointer{0};
+inline void onsSetTouchPointer(int x, int y) {
+	onsTouchPointer.store((static_cast<uint64_t>(static_cast<uint32_t>(x)) << 32) | static_cast<uint32_t>(y),
+	                      std::memory_order_relaxed);
+}
+#endif
+
 inline Uint32 onsGetMouseState(int *x, int *y) {
-#if defined(ONS_USE_SDL3)
+#if defined(IOS)
+	const uint64_t pointer = onsTouchPointer.load(std::memory_order_relaxed);
+	if (x)
+		*x = static_cast<int32_t>(pointer >> 32);
+	if (y)
+		*y = static_cast<int32_t>(pointer & 0xffffffffu);
+	return 0;
+#elif defined(ONS_USE_SDL3)
 	float fx = 0;
 	float fy = 0;
 	Uint32 state = SDL_GetMouseState(&fx, &fy);

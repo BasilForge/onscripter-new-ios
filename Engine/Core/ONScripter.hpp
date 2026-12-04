@@ -188,8 +188,8 @@ public:
 		InputContextBusy    = 1 << 5,
 	};
 	int currentInputContext() const;
-#if defined(DROID)
-	// Read from the Java input layer through JNI, off the render thread.
+#if defined(DROID) || defined(IOS)
+	// Read by the touch input layer, off the render thread.
 	int publishedInputContext() const {
 		return androidInputContext.load(std::memory_order_acquire);
 	}
@@ -937,9 +937,12 @@ private:
 	// thread, which is the only thread allowed to free GPU objects.
 	std::atomic<bool> droidTrimRequested{false};
 	void droidTrimMemory();
-	// currentInputContext(), republished each frame for the Java input layer,
-	// which reads it from its own thread. An atomic rather than letting Java read
-	// the flags directly: they belong to the render thread.
+#endif
+#if defined(DROID) || defined(IOS)
+	// currentInputContext(), republished each frame for the touch input layer
+	// (Java on Android, the event thread on iOS), which reads it from its own
+	// thread. An atomic rather than reading the flags directly: they belong to
+	// the render thread.
 	std::atomic<int> androidInputContext{0};
 #endif
 

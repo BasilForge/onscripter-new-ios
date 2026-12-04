@@ -27,6 +27,12 @@
 #include <jni.h>
 #endif
 
+#ifdef IOS
+#include "Engine/Core/TouchGestures.hpp"
+#include <optional>
+#include <vector>
+#endif
+
 // Process and thread CPU accounting for the performance counter.
 #if defined(DROID) || defined(LINUX) || defined(MACOSX) || defined(IOS)
 #include <sys/resource.h>
@@ -120,8 +126,8 @@ const uint64_t PERF_SLOW_SAMPLE_INTERVAL_NS{500ULL * NANOS_PER_MILLISECOND};
 // it. The engine passes through gaps between waits constantly; without this
 // the label would blink to SCRIPT and read as noise rather than state.
 const uint64_t PERF_SECTION_HOLD_NS{600ULL * NANOS_PER_MILLISECOND};
-#if defined(DROID)
-// Android republishes the context every frame for its input layer.
+#if defined(DROID) || defined(IOS)
+// Android and iOS republish the context every frame for their touch input layer.
 constexpr bool ONS_DROID_PUBLISHES_INPUT_CONTEXT{true};
 #else
 constexpr bool ONS_DROID_PUBLISHES_INPUT_CONTEXT{false};
@@ -353,6 +359,7 @@ static std::string perfFormatPercent(double percent) {
 enum {
 	ONS_MUSIC_EVENT,
 	ONS_SEQMUSIC_EVENT,
+	ONS_GESTURE_TICK_EVENT, // iOS only; consumed by the event thread, never queued for the engine
 };
 
 static Direction getDirection(SDL_Scancode code) {
@@ -408,6 +415,168 @@ extern "C" void waveCallback(int channel) {
 	event.user.code = channel;
 	SDL_PushEvent(&event);
 }
+
+#if defined(IOS)
+/* **************************************** *
+ * iOS touch gestures
+ * **************************************** */
+
+// Marks the touches the recogniser sends back, so they bypass it and reach the
+// finger grouping in fetchEventsToQueue as clicks, the way Android's do.
+static constexpr SDL_TouchID kSyntheticTouchId = 0x4F4E5354; // "ONST"; UIKit's ids are small
+
+// Only the event-fetching thread touches these.
+static std::optional<TouchGestures::Recognizer> iosGestures;
+static SDL_TimerID iosGestureTimer{0};
+static uint64_t iosGestureTimerAt{0};
+
+static Uint32 iosGestureTimerFired(void * /*userdata*/, SDL_TimerID /*timerID*/, Uint32 /*interval*/) {
+	SDL_Event event{};
+	event.type      = SDL_USEREVENT;
+	event.user.code = ONS_GESTURE_TICK_EVENT;
+	SDL_PushEvent(&event);
+	return 0; // one shot: rescheduled after every tick
+}
+
+static void iosPushKey(SDL_WindowID windowID, SDL_Scancode scancode, SDL_Keycode key, SDL_Keymod mod, bool down) {
+	SDL_Event event{};
+	event.type         = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+	event.key.windowID = windowID;
+	event.key.scancode = scancode;
+	event.key.key      = key;
+	event.key.mod      = mod;
+	event.key.down     = down;
+	SDL_PushEvent(&event);
+}
+
+// Turns the recogniser's actions into events the engine already handles, as
+// TouchInput.java does: a click is that many fingers down and up, which the
+// grouping in fetchEventsToQueue counts into a mouse button.
+static void iosPushGestureActions(const std::vector<TouchGestures::Action> &actions, SDL_Window *window,
+                                  int pixelW, int pixelH, float pointsPerPixelX, float pointsPerPixelY) {
+	using Kind               = TouchGestures::Action::Kind;
+	const SDL_WindowID winID = SDL_GetWindowID(window);
+
+	auto motion = [&](float x, float y) {
+		SDL_Event event{};
+		event.type            = SDL_EVENT_MOUSE_MOTION;
+		event.motion.windowID = winID;
+		event.motion.x        = x * pointsPerPixelX;
+		event.motion.y        = y * pointsPerPixelY;
+		onsSetTouchPointer(static_cast<int>(event.motion.x), static_cast<int>(event.motion.y));
+		SDL_PushEvent(&event);
+	};
+	auto finger = [&](Uint32 type, int index, float x, float y) {
+		SDL_Event event{};
+		event.type             = type;
+		event.tfinger.touchID  = kSyntheticTouchId;
+		event.tfinger.fingerID = index;
+		event.tfinger.x        = x / pixelW;
+		event.tfinger.y        = y / pixelH;
+		event.tfinger.pressure = 1.0f;
+		event.tfinger.windowID = winID;
+		SDL_PushEvent(&event);
+	};
+
+	for (const auto &action : actions) {
+		switch (action.kind) {
+			case Kind::Motion:
+				motion(action.x, action.y);
+				break;
+			case Kind::Click:
+				motion(action.x, action.y);
+				for (int i = 0; i < action.fingers; i++)
+					finger(SDL_EVENT_FINGER_DOWN, i, action.x, action.y);
+				for (int i = 0; i < action.fingers; i++)
+					finger(SDL_EVENT_FINGER_UP, i, action.x, action.y);
+				break;
+			case Kind::Wheel: {
+				SDL_Event event{};
+				event.type            = SDL_EVENT_MOUSE_WHEEL;
+				event.wheel.windowID  = winID;
+				event.wheel.y         = action.wheelTicks;
+				event.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
+				SDL_PushEvent(&event);
+				break;
+			}
+			case Kind::Key: {
+				// Indexed by TouchGestures::Key.
+				static constexpr struct {
+					SDL_Scancode scancode;
+					SDL_Keycode key;
+				} keys[] = {{SDL_SCANCODE_S, SDLK_S}, {SDL_SCANCODE_A, SDLK_A}, {SDL_SCANCODE_TAB, SDLK_TAB},
+				            {SDL_SCANCODE_M, SDLK_M}, {SDL_SCANCODE_PAGEUP, SDLK_PAGEUP}, {SDL_SCANCODE_PAGEDOWN, SDLK_PAGEDOWN}};
+				const auto &k        = keys[static_cast<int>(action.key)];
+				const SDL_Keymod mod = action.alt ? SDL_KMOD_LALT : SDL_KMOD_NONE;
+				// The engine tracks Alt from its own key events, so it is pressed around the key.
+				if (action.alt)
+					iosPushKey(winID, SDL_SCANCODE_LALT, SDLK_LALT, SDL_KMOD_LALT, true);
+				iosPushKey(winID, k.scancode, k.key, mod, true);
+				iosPushKey(winID, k.scancode, k.key, mod, false);
+				if (action.alt)
+					iosPushKey(winID, SDL_SCANCODE_LALT, SDLK_LALT, SDL_KMOD_NONE, false);
+				break;
+			}
+		}
+	}
+}
+
+// Feeds real touches and timer ticks to the recogniser. True when it took the event.
+static bool iosGestureEvent(const SDL_Event &event, SDL_Window *window, int context) {
+	const bool tick      = event.type == SDL_USEREVENT && event.user.code == ONS_GESTURE_TICK_EVENT;
+	const bool realTouch = (event.type == SDL_EVENT_FINGER_DOWN || event.type == SDL_EVENT_FINGER_MOTION ||
+	                        event.type == SDL_EVENT_FINGER_UP || event.type == SDL_EVENT_FINGER_CANCELED) &&
+	                       event.tfinger.touchID != kSyntheticTouchId;
+	if (!tick && !realTouch)
+		return false;
+
+	int pixelW = 0, pixelH = 0, pointW = 0, pointH = 0;
+	SDL_GetWindowSizeInPixels(window, &pixelW, &pixelH);
+	SDL_GetWindowSize(window, &pointW, &pointH);
+	if (pixelW <= 0 || pixelH <= 0 || pointW <= 0 || pointH <= 0)
+		return true;
+	// The thresholds are Android's, in pixels; its touch slop is 8 dp, so 8 points here.
+	if (!iosGestures)
+		iosGestures.emplace(pixelW, pixelH, 8 * SDL_GetWindowDisplayScale(window));
+	iosGestures->setSurface(pixelW, pixelH);
+
+	std::vector<TouchGestures::Action> actions;
+	if (tick) {
+		iosGestureTimer = 0;
+		iosGestures->tick(SDL_GetTicks(), actions);
+	} else {
+		const auto &f     = event.tfinger;
+		const float x     = f.x * pixelW;
+		const float y     = f.y * pixelH;
+		const uint64_t ms = event.common.timestamp / 1000000; // same clock as SDL_GetTicks
+		switch (event.type) {
+			case SDL_EVENT_FINGER_DOWN:
+				iosGestures->fingerDown(f.fingerID, x, y, ms, context, actions);
+				break;
+			case SDL_EVENT_FINGER_MOTION:
+				iosGestures->fingerMove(f.fingerID, x, y, ms, actions);
+				break;
+			case SDL_EVENT_FINGER_UP:
+				iosGestures->fingerUp(f.fingerID, x, y, ms, context, actions);
+				break;
+			default: // the system took the touch over (a call, a system gesture)
+				iosGestures->cancel();
+				break;
+		}
+	}
+
+	if (const auto next = iosGestures->nextDeadline(); next && (!iosGestureTimer || *next < iosGestureTimerAt)) {
+		if (iosGestureTimer)
+			SDL_RemoveTimer(iosGestureTimer);
+		const uint64_t now = SDL_GetTicks();
+		iosGestureTimerAt  = *next;
+		iosGestureTimer    = SDL_AddTimer(*next > now ? static_cast<Uint32>(*next - now) : 1, iosGestureTimerFired, nullptr);
+	}
+
+	iosPushGestureActions(actions, window, pixelW, pixelH, pointW / static_cast<float>(pixelW), pointH / static_cast<float>(pixelH));
+	return true;
+}
+#endif
 
 void ONScripter::flushEventSub(SDL_Event &event) {
 	//event related to streaming media
@@ -575,7 +744,23 @@ void ONScripter::fetchEventsToQueue() {
 #endif
 	};
 
+	// Finger events the grouping below counts into a mouse button. On iOS only
+	// the recogniser's own clicks: real touches go to the recogniser.
+	auto isGroupedFinger = [](const SDL_Event &e) {
+		if (e.type != SDL_FINGERDOWN && e.type != SDL_FINGERUP)
+			return false;
+#if defined(IOS)
+		return e.tfinger.touchID == kSyntheticTouchId;
+#else
+		return true;
+#endif
+	};
+
 	while (nextEvent(&event)) {
+#if defined(IOS)
+		if (iosGestureEvent(event, window.sdlWindow(), publishedInputContext()))
+			continue;
+#endif
 		// ignore continuous SDL_MOUSEMOTION
 		while (event.type == SDL_MOUSEMOTION) {
 			if (SDL_PeepEvents(&tmp_event, 1, SDL_PEEKEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT) == 0)
@@ -588,7 +773,7 @@ void ONScripter::fetchEventsToQueue() {
 
 		// group finger events
 		bool queueEmpty{false};
-		while (event.type == SDL_FINGERDOWN || event.type == SDL_FINGERUP) {
+		while (isGroupedFinger(event)) {
 			const size_t fingerIndex = event.type == SDL_FINGERUP ? 1 : 0;
 			auto &finger             = fingerEvents[fingerIndex];
 			bool &fingerActive       = fingerEventActive[fingerIndex];
@@ -614,6 +799,11 @@ void ONScripter::fetchEventsToQueue() {
 		}
 
 		if (!queueEmpty) {
+#if defined(IOS)
+			// The grouping above may have taken a real touch off the queue.
+			if (iosGestureEvent(event, window.sdlWindow(), publishedInputContext()))
+				continue;
+#endif
 			//sendToLog(LogLevel::Error, "Updating from %d last timestamp with %d current %d\n",
 			//			event->type, event->common.timestamp, SDL_GetTicks());
 			lastTimeStamp = onsEventTimestampMs(event);
@@ -1199,7 +1389,7 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 		// between them. It is only a handful of branches.
 		if (perf_overlay_enabled || ONS_DROID_PUBLISHES_INPUT_CONTEXT) {
 			const int context = currentInputContext();
-#if defined(DROID)
+#if defined(DROID) || defined(IOS)
 			androidInputContext.store(context, std::memory_order_release);
 #endif
 			if (perf_overlay_enabled)
@@ -1853,8 +2043,20 @@ bool ONScripter::touchEvent(SDL_Event &event, EventProcessingState &state) {
 	else
 		btn_middle = true;
 
+#if defined(IOS)
+	// The recogniser's clicks carry fractions of the window. Map them the way
+	// the mouse is mapped, so the letterbox bars are taken off.
+	int windowW = 0, windowH = 0;
+	SDL_GetWindowSize(window.sdlWindow(), &windowW, &windowH);
+	int touchX = static_cast<int>(event.tfinger.x * windowW);
+	int touchY = static_cast<int>(event.tfinger.y * windowH);
+	window.translateWindowToScriptCoords(touchX, touchY);
+	event_x = touchX;
+	event_y = touchY;
+#else
 	event_x = static_cast<int>(event.tfinger.x * window.script_width);
 	event_y = static_cast<int>(event.tfinger.y * window.script_height);
+#endif
 
 	if (automode_flag)
 		return checkClearAutomode(state, type_up);

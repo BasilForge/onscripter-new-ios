@@ -1029,7 +1029,7 @@ if [ "$SYS" == "Droid" ]; then
 elif [ "$SYS" == "MinGW" ]; then
   SOURCES+=('Resources/Support/WinRes.rc.in')
 elif [ "$SYS" == "iOS" ] || [ "$SYS" == "iOSSimulator" ]; then
-  SOURCES+=('Engine/Core/IOSLauncher.cpp')
+  SOURCES+=('Engine/Core/IOSLauncher.cpp' 'Engine/Core/TouchGestures.cpp')
 fi
 
 OBJECTS="ONSCRIPTER_OBJS ="

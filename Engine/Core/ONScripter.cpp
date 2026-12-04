@@ -544,6 +544,12 @@ void ONScripter::initSDL() {
 	// As a result it chooses portrait layout for us which is undesired.
 	SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeRight,LandscapeLeft");
 #endif
+#if defined(IOS)
+	// Touches go to the gesture recogniser in Event.cpp, which sends the mouse
+	// events itself; SDL's own touch-to-mouse translation would click twice.
+	SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+	SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
+#endif
 
 	if (!onsSDLInitSubSystem(SDL_INIT_VIDEO | SDL_INIT_TIMER | SDL_INIT_AUDIO)) {
 		errorAndExit("Couldn't initialize SDL", SDL_GetError(), "Init Error", true);

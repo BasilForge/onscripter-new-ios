@@ -79,6 +79,10 @@ add_ons_test(slre_tests
 	"${ONS_SOURCE_ROOT}/External/slre.c"
 )
 add_ons_test(variable_tests VariableTests.cpp)
+add_ons_test(touch_gestures_tests
+	TouchGesturesTests.cpp
+	"${ONS_SOURCE_ROOT}/Engine/Core/TouchGestures.cpp"
+)
 
 if(ONS_BUILD_FUZZERS)
 	if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
