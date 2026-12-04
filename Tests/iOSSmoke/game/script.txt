@@ -1,0 +1,24 @@
+;mode1920
+;gameid iOSSmokeTest
+; iOS simulator smoke test (Scripts/ios-smoke.sh). Scripts/ios-smoke-assets.sh packs this source
+; into script.file, the only script name a --release-build engine reads.
+*define
+setlayer 10,33,"video.dll"
+game
+*start
+bg "smoke\bg.png",1
+; x,y,size,wrap,spacing,line height,speed,bold,italic,underline,shadow,border,box colour,box rect
+setwindow4 120,820,72,1680,0,90,0,0,0,0,1,1,#606060,60,780,1860,1040
+; Set 1 is fonts_sets/<first line of sets.cfg>: a normal font, as picked on the settings page.
+rtlfontset 1
+rtlfontsize 100
+textboxopacity 100
+; Pre-shaped presentation forms in logical order, with harakat, as the Arabic translation stores them.
+d `{a:r:}`ﻣَﺮْﺣَﺒﺎً ﺑِﻚَ ﻓﻲ ﺍﺧﺘﺒﺎﺭ ﺍﻟﻤﺤﺮﻙ`{a:r:}`
+wait 6000
+dwave 0,"smoke\beep.ogg"
+; The video layer is shown through a sprite, as the game's *anim does.
+lsp 5,"*10"
+video "smoke\clip.mp4",0,1,0,1
+wait 6000
+end

@@ -107,6 +107,21 @@ jobs:
           name: Umineko-ios-${{ matrix.target }}
           path: DerivedData/Release/${{ matrix.target == 'device' && 'Umineko.ipa' || 'Umineko-simulator.zip' }}
           if-no-files-found: error
+      - name: Build smoke-test game
+        if: matrix.target == 'simulator'
+        run: |
+          brew install ffmpeg
+          bash Scripts/ios-smoke-assets.sh "$RUNNER_TEMP/smoke-game"
+      - name: Simulator smoke test
+        if: matrix.target == 'simulator'
+        run: bash Scripts/ios-smoke.sh DerivedData/Release/Umineko-simulator.zip "$RUNNER_TEMP/smoke-game" "$RUNNER_TEMP/smoke-out"
+      - name: Upload smoke-test results
+        if: always() && matrix.target == 'simulator'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-smoke
+          path: ${{ runner.temp }}/smoke-out
+          if-no-files-found: ignore
       - name: Upload dependency logs
         if: failure()
         uses: actions/upload-artifact@v4
