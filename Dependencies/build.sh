@@ -923,7 +923,7 @@ apple_cmake_opts() {
     if [ "$(getTarget)" == "darwin-iOS" ]; then
         local sysroot=iphoneos
         [ "$IOS_PLATFORM" == "iPhoneSimulator" ] && sysroot=iphonesimulator
-        echo "-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=$sysroot -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=$MIOS_VER_MIN"
+        echo "-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_SYSTEM_PROCESSOR=aarch64 -DCMAKE_OSX_SYSROOT=$sysroot -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=$MIOS_VER_MIN"
     fi
 }
 
