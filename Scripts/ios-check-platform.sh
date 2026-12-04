@@ -3,10 +3,11 @@
 # ios-check-platform.sh
 # onscripter-new
 #
-# Checks that every static library in a directory was built for arm64 iOS
-# (device or simulator) with the given minimum version, so a dependency that
-# silently configured a macOS build is caught before the engine links it.
-# Usage: ios-check-platform.sh <lib-dir> <ios|iossim> <minos>
+# Checks that every static library in a directory (or one given binary) was
+# built for arm64 iOS (device or simulator) with the given minimum version, so
+# a dependency that silently configured a macOS build is caught before the
+# engine links it.
+# Usage: ios-check-platform.sh <lib-dir|binary> <ios|iossim> <minos>
 #
 # Consult LICENSE file for licensing terms and copyright holders.
 #
@@ -22,7 +23,11 @@ case "$want" in
 esac
 
 shopt -s nullglob
-libs=("$dir"/*.a)
+if [ -f "$dir" ]; then
+  libs=("$dir")
+else
+  libs=("$dir"/*.a)
+fi
 if [ ${#libs[@]} -eq 0 ]; then
   echo "no static libraries in $dir"
   exit 1

@@ -11,6 +11,9 @@ permissions:
 
 jobs:
   macos:
+    # The full desktop builds run weekly and on every other branch; pushes to
+    # ios leave the few free macOS runners to the ios job.
+    if: github.ref != 'refs/heads/ios' || github.event_name == 'schedule'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
@@ -56,10 +59,12 @@ jobs:
           - target: device
             sys: iOS
             pkg-opt: -i
+            configure-opt: --ios
             check: ios
           - target: simulator
             sys: iOSSimulator
             pkg-opt: -S
+            configure-opt: --ios-simulator
             check: iossim
     env:
       DEPS: DerivedData/${{ matrix.sys }}-aarch64/Dependencies/onscrlib
@@ -78,15 +83,42 @@ jobs:
         run: ./build.sh ${{ matrix.pkg-opt }} -m 16.0 -o "$GITHUB_WORKSPACE/$DEPS" onscrlib
       - name: Check dependency platform
         run: bash Scripts/ios-check-platform.sh "$DEPS/lib" ${{ matrix.check }} 16.0
+      - name: Configure
+        run: ./configure ${{ matrix.configure-opt }} --release-build --std=gnu++23 --with-werror
+      - name: Build
+        run: make -k -j3
+      - name: Check engine platform
+        run: bash Scripts/ios-check-platform.sh DerivedData/${{ matrix.sys }}-aarch64/onscripter-new ${{ matrix.check }} 16.0
+      - name: Bundle check rejects a non-iOS Info.plist
+        run: |
+          mkdir -p "$RUNNER_TEMP/not-ios.app"
+          cp Resources/Bundle/Info-mac.plist "$RUNNER_TEMP/not-ios.app/Info.plist"
+          ! bash Scripts/ios-check-bundle.sh "$RUNNER_TEMP/not-ios.app" ${{ matrix.check }}
+      - name: Package app
+        run: bash Scripts/iosbuild.tool DerivedData/${{ matrix.sys }}-aarch64 DerivedData/Release ${{ matrix.target }}
+      - name: Check app bundle
+        run: |
+          bash Scripts/ios-check-bundle.sh DerivedData/Release/Umineko.app ${{ matrix.check }}
+          if [ "${{ matrix.target }}" == "device" ]; then
+            unzip -l DerivedData/Release/Umineko.ipa | grep -E 'Payload/Umineko.app/(onscripter-new|Info.plist)$'
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Umineko-ios-${{ matrix.target }}
+          path: DerivedData/Release/${{ matrix.target == 'device' && 'Umineko.ipa' || 'Umineko-simulator.zip' }}
+          if-no-files-found: error
       - name: Upload dependency logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: ios-deps-logs-${{ matrix.target }}
-          path: Dependencies/log
+          path: |
+            Dependencies/log
+            DerivedData/${{ matrix.sys }}-aarch64/Dependencies/log
           if-no-files-found: ignore
 
   windows-ucrt64:
+    if: github.ref != 'refs/heads/ios' || github.event_name == 'schedule'
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
