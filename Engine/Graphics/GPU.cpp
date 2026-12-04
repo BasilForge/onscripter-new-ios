@@ -111,7 +111,13 @@ RenderTarget *GPUController::rendererInitWithInfo(GPURendererInfo &info, uint16_
 }
 
 RenderTarget *GPUController::rendererInit(RenderWindowFlags SDL_flags) {
+#ifdef IOS
+	// The maximum level makes SDL_GPU set MTL_DEBUG_LAYER, which keeps Metal API
+	// validation on for the app's whole life: CPU and battery cost on a phone.
+	GPU_SetDebugLevel(GPU_DEBUG_LEVEL_0);
+#else
 	GPU_SetDebugLevel(GPU_DEBUG_LEVEL_MAX);
+#endif
 
 	auto it = ons.ons_cfg_options.find("render-self");
 	if (it != ons.ons_cfg_options.end()) {
