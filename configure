@@ -631,7 +631,7 @@ case "$CXX_TMP:$SYS" in
     EXTRACFLAGS="$EXTRACFLAGS -target $IOS_TARGET -isysroot $IOS_SYSROOT"
     EXTRALDFLAGS="$EXTRALDFLAGS -target $IOS_TARGET -isysroot $IOS_SYSROOT"
     EXTRAOSCFLAGS="$EXTRAOSCFLAGS -DIOS -DDISABLE_OBJC"
-    EXTRAOSLDFLAGS="$EXTRAOSLDFLAGS -stdlib=libc++ -Wl,-framework,VideoToolbox -Wl,-framework,CoreMedia -Wl,-framework,CoreFoundation"
+    EXTRAOSLDFLAGS="$EXTRAOSLDFLAGS -stdlib=libc++ -Wl,-framework,VideoToolbox -Wl,-framework,CoreMedia -Wl,-framework,CoreFoundation -Wl,-framework,CoreText"
   ;;
   clang*:"MacOSX")
     CXXSTD="$CXXSTD -stdlib=libc++"
