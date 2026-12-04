@@ -248,7 +248,8 @@ while getopts O:defphiSlm:a:o:r:b:c:g: o; do
             fi
             CROSS_BUILD=true
             CROSS_SHIM=false
-            CROSS_TRIPLE="arm64-apple-darwin"
+            # aarch64, not arm64: older config.sub files (libvorbis) reject arm64-apple.
+            CROSS_TRIPLE="aarch64-apple-darwin"
             CROSS_TARGET="darwin-iOS"
             PATH="$(pwd)/path:$PATH"
             CC=clang
