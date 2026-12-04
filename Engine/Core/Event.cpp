@@ -2984,7 +2984,7 @@ void ONScripter::runEventLoop() {
 					}
 
 					case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
-#if !defined(IOS) && !defined(DROID)
+#if !defined(DROID)
 						auto ke = joyCtrl.transGamepadAxis(event->gaxis);
 						if (onsKeyboardScancode(ke.key) != SDL_SCANCODE_UNKNOWN) {
 							if (ke.type == SDL_KEYDOWN)
@@ -3009,7 +3009,7 @@ void ONScripter::runEventLoop() {
 						break;
 
 					case SDL_JOYAXISMOTION: {
-#if !defined(IOS) && !defined(DROID)
+#if !defined(DROID)
 						auto ke = joyCtrl.transAxis(event->jaxis);
 						if (onsKeyboardScancode(ke.key) != SDL_SCANCODE_UNKNOWN) {
 							if (ke.type == SDL_KEYDOWN)
