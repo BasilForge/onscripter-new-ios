@@ -75,6 +75,8 @@
 	int Mix_HaltMusic();
 	int Mix_SetMusicCMD(const char *command);
 	void *Mix_GetMusicHookData();
+	// Pauses or resumes the whole output device; every track keeps its own state.
+	void onsSetAudioOutputPaused(bool paused);
 #else
 	#include <SDL2/SDL_mixer.h>
 

@@ -59,6 +59,8 @@ const float MAX_AUTO_FPS{360.0f};
 // 60 at most; ONSActivity asks the panel to settle at the same rate, so the two
 // agree and no frame is shown for an uneven number of refreshes.
 const float DROID_MAX_AUTO_FPS{60.0f};
+#endif
+#if defined(DROID) || defined(IOS)
 // How long to idle per iteration while Android holds the surface. Short enough
 // that the resume is picked up without a visible delay, long enough that the
 // loop costs nothing meanwhile.
@@ -1357,8 +1359,9 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 			thisCallTimeNanos = highResolutionTicksNanos();
 			resetFramePacing = true;
 		}
-#if defined(DROID)
+#if defined(DROID) || defined(IOS)
 		// Android has the surface, so nothing drawn from here can be seen.
+		// (iOS likewise, from the moment the app leaves the screen.)
 		//
 		// This has to be tested inside the loop, not once on the way in: the
 		// idle wait for a click is the count < 0 case, which never returns, and
@@ -1522,7 +1525,8 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 			window.applySurfaceGeometry();
 			droidResumeRedraw.store(true, std::memory_order_release);
 		}
-
+#endif
+#if defined(DROID) || defined(IOS)
 		if (droidResumeRedraw.exchange(false, std::memory_order_acq_rel)) {
 			// Android handed back a fresh surface. The scene itself did not
 			// change, so without forcing one frame nothing would ever be

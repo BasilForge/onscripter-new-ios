@@ -558,9 +558,10 @@ void ONScripter::initSDL() {
 
 	mainThreadId = SDL_GetThreadID(nullptr);
 
-#ifdef DROID
+#if defined(DROID) || defined(IOS)
 	// Stop presenting the moment Android takes the surface away, and start
-	// again once it is back.
+	// again once it is back. iOS sends the same events and needs the same: a
+	// suspended app must not keep drawing.
 	//
 	// SDL queues the background event and then blocks the pumping thread, so an
 	// app that waits to dequeue it never reacts in time -- SDL's own comment
@@ -582,11 +583,19 @@ void ONScripter::initSDL() {
 				    sendToLog(LogLevel::Info, "lifecycle watch: did enter background\n");
 				    GPU_SetPresentationSuspended(true);
 				    ons.droidInBackground.store(true, std::memory_order_release);
+#if defined(IOS)
+				    // Android's SDL pauses audio with the activity; on iOS the
+				    // device is paused here, so the game's own pauses stay as they are.
+				    onsSetAudioOutputPaused(true);
+#endif
 				    break;
 			    case SDL_APP_WILLENTERFOREGROUND:
 				    sendToLog(LogLevel::Info, "lifecycle watch: will enter foreground\n");
 				    GPU_SetPresentationSuspended(false);
 				    ons.droidInBackground.store(false, std::memory_order_release);
+#if defined(IOS)
+				    onsSetAudioOutputPaused(false);
+#endif
 				    break;
 			    case SDL_APP_DIDENTERFOREGROUND:
 				    sendToLog(LogLevel::Info, "lifecycle watch: did enter foreground\n");
@@ -714,6 +723,19 @@ void ONScripter::initSDL() {
 
 	gpu.init();
 	screen_target = gpu.rendererInit(SDL_WINDOW_ALLOW_HIGHDPI);
+#if defined(IOS)
+	{
+		// The smoke test checks the pixel size against the simulator screenshot:
+		// a window at point size would be drawn 3x blurry on the phone.
+		int pointW = 0, pointH = 0, pixelW = 0, pixelH = 0;
+		SDL_Rect safe{};
+		SDL_GetWindowSize(window.sdlWindow(), &pointW, &pointH);
+		SDL_GetWindowSizeInPixels(window.sdlWindow(), &pixelW, &pixelH);
+		SDL_GetWindowSafeArea(window.sdlWindow(), &safe);
+		sendToLog(LogLevel::Info, "iOS window: %dx%d points, %dx%d pixels, safe area %d,%d %dx%d points\n",
+		          pointW, pointH, pixelW, pixelH, safe.x, safe.y, safe.w, safe.h);
+	}
+#endif
 
 	auto forcedFPS = ons_cfg_options.find("force-fps");
 	if (forcedFPS != ons_cfg_options.end()) {
@@ -3055,7 +3077,7 @@ void ONScripter::serviceMemoryBudget() {
 	}
 }
 
-#if defined(DROID)
+#if defined(DROID) || defined(IOS)
 void ONScripter::droidTrimMemory() {
 	memoryBudget().requestTrim(true);
 	serviceMemoryBudget();

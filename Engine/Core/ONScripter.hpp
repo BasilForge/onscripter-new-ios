@@ -926,7 +926,8 @@ private:
 	bool needs_screenshot{false};
 	bool display_draw{false};
 	bool allow_rendering{true};
-#if defined(DROID)
+#if defined(DROID) || defined(IOS)
+	// Android's names, also used on iOS: the app lifecycle is the same there.
 	// Set from the lifecycle event watch, consumed by the render thread.
 	std::atomic<bool> droidResumeRedraw{false};
 	// True while Android holds the surface. The queued SDL_APP_* events cannot

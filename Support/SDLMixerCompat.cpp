@@ -502,6 +502,19 @@ int Mix_Playing(int channel) {
 	return (state && state->track && MIX_TrackPlaying(state->track)) ? 1 : 0;
 }
 
+void onsSetAudioOutputPaused(bool paused) {
+	if (!mixer)
+		return;
+	const auto device = static_cast<SDL_AudioDeviceID>(
+	    SDL_GetNumberProperty(MIX_GetMixerProperties(mixer), MIX_PROP_MIXER_DEVICE_NUMBER, 0));
+	if (device == 0)
+		return;
+	if (paused)
+		SDL_PauseAudioDevice(device);
+	else
+		SDL_ResumeAudioDevice(device);
+}
+
 void Mix_Pause(int channel) {
 	if (channel == -1) {
 		for (auto &state : channels)

@@ -1,6 +1,8 @@
 #!/bin/bash
 # Runs the simulator build with the smoke-test game and checks it:
-#   - the app is still running 10 s after launch and then reaches `end` by itself,
+#   - the app is still running 9 s after launch, survives a trip to the
+#     background during the video, and then reaches `end` by itself,
+#   - the log shows the lifecycle watch and a window at the screen's pixel size,
 #   - the screenshots are not a single colour,
 #   - no new crash report for onscripter-new.
 # Screenshots (shot-*.png), engine.log and the engine's own log files go to <out-dir>.
@@ -74,15 +76,25 @@ running() {
 
 at 4
 xcrun simctl io "$udid" screenshot "$out/shot-text.png" >/dev/null
-at 10
-running || fail "the app is not running 10 s after launch"
+at 9
+running || fail "the app is not running 9 s after launch"
 xcrun simctl io "$udid" screenshot "$out/shot-video.png" >/dev/null
 
-# The script ends at about 13 s; give it a generous margin to quit by itself.
-while running && [ $(( $(date +%s) - started )) -lt 45 ]; do
+# Background and foreground while the video plays: Settings takes the screen,
+# then the app is brought back (simctl launch activates a running app).
+at 10
+xcrun simctl launch "$udid" com.apple.Preferences >/dev/null
+at 15
+xcrun simctl launch "$udid" "$BUNDLE" >/dev/null
+at 18
+running || fail "the app did not survive going to the background"
+xcrun simctl io "$udid" screenshot "$out/shot-resumed.png" >/dev/null
+
+# The script ends at about 23 s; give it a generous margin to quit by itself.
+while running && [ $(( $(date +%s) - started )) -lt 60 ]; do
   sleep 1
 done
-running && fail "the app did not reach 'end' within 45 s"
+running && fail "the app did not reach 'end' within 60 s"
 xcrun simctl io "$udid" screenshot "$out/shot-end.png" >/dev/null
 
 # The engine logs to files under Documents/SaveData on iOS.
@@ -97,10 +109,31 @@ if [ -n "$new_reports" ]; then
   fail "new crash report(s): $new_reports"
 fi
 
+logs="$(cat "$out"/engine*.log "$out"/engine-*.txt 2>/dev/null)"
+grep -q "lifecycle watch: did enter foreground" <<<"$logs" ||
+  fail "the log has no 'lifecycle watch: did enter foreground'"
+
+python3 -m venv "$work/venv" && "$work/venv/bin/pip" -q install pillow
+
+# The window must be drawn at the screen's full pixel size, or the phone shows
+# it 3x blurry. Compared without orientation: screenshots may come portrait.
+window="$(grep -o 'iOS window: .* pixels' <<<"$logs" | head -1)"
+echo "${window:-no iOS window line in the log}"
+if ! "$work/venv/bin/python" - "$out/shot-text.png" "$window" <<'EOF'
+import re, sys
+from PIL import Image
+m = re.search(r"(\d+)x(\d+) pixels", sys.argv[2])
+shot = sorted(Image.open(sys.argv[1]).size)
+print(f"window pixels {m.groups() if m else None}, screenshot {shot}")
+sys.exit(0 if m and sorted(map(int, m.groups())) == shot else 1)
+EOF
+then
+  fail "the window's pixel size does not match the screen"
+fi
+
 # A single-coloured screenshot means nothing was drawn. The CI simulator may
 # lack Metal, so this is a warning: the visual check then moves to the phone.
-python3 -m venv "$work/venv" && "$work/venv/bin/pip" -q install pillow
-for shot in shot-text.png shot-video.png; do
+for shot in shot-text.png shot-video.png shot-resumed.png; do
   if ! "$work/venv/bin/python" - "$out/$shot" <<'EOF'
 import sys
 from PIL import Image, ImageStat

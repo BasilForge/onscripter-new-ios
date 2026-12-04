@@ -20,5 +20,6 @@ dwave 0,"smoke\beep.ogg"
 ; The video layer is shown through a sprite, as the game's *anim does.
 lsp 5,"*10"
 video "smoke\clip.mp4",0,1,0,1
-wait 6000
+; Long enough for ios-smoke.sh to send the app to the background and back.
+wait 15000
 end

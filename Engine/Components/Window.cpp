@@ -80,12 +80,18 @@ void WindowController::setMinimize(bool hide) {
 }
 
 void WindowController::setActiveState(bool activate) {
+#if defined(IOS)
+	(void)activate; // Metal only: there is no GL context to release
+#else
 	SDL_GL_MakeCurrent(window, activate ? glcontext : nullptr);
+#endif
 }
 
 void WindowController::setMainTarget(RenderTarget *target) {
-	window    = SDL_GetWindowFromID(target->context->windowID);
+	window = SDL_GetWindowFromID(target->context->windowID);
+#if !defined(IOS)
 	glcontext = SDL_GL_GetCurrentContext();
+#endif
 	if (window && !current_title.empty())
 		SDL_SetWindowTitle(window, current_title.c_str());
 }
