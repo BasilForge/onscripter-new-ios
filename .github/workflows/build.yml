@@ -74,13 +74,22 @@ jobs:
         run: brew install autoconf automake libtool cmake meson ninja nasm pkg-config
       - name: Platform check rejects a missing build
         run: "! bash Scripts/ios-check-platform.sh \"$RUNNER_TEMP\" ${{ matrix.check }} 16.0"
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: deps-cache
         with:
           path: ${{ env.DEPS }}
           key: ios-${{ matrix.target }}-${{ hashFiles('Dependencies/**') }}
       - name: Build dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
         working-directory: Dependencies
         run: ./build.sh ${{ matrix.pkg-opt }} -m 16.0 -o "$GITHUB_WORKSPACE/$DEPS" onscrlib
+      # Saved right away, so a later failure in the engine build does not throw
+      # away twenty minutes of dependency builds.
+      - uses: actions/cache/save@v4
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        with:
+          path: ${{ env.DEPS }}
+          key: ios-${{ matrix.target }}-${{ hashFiles('Dependencies/**') }}
       - name: Check dependency platform
         run: bash Scripts/ios-check-platform.sh "$DEPS/lib" ${{ matrix.check }} 16.0
       - name: Configure
