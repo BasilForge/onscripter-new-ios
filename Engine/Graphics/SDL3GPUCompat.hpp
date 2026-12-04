@@ -313,7 +313,7 @@ void SDLCALL GPU_TriangleBatchRGBA(GPU_Image *image, GPU_Target *target, unsigne
 void SDLCALL GPU_FlushBlitBuffer(void);
 void SDLCALL GPU_Flip(GPU_Target *target);
 
-#if defined(DROID)
+#if defined(DROID) || defined(IOS)
 /**
  * Suspends presentation while the Android surface is gone.
  *
@@ -327,10 +327,14 @@ void SDLCALL GPU_Flip(GPU_Target *target);
  * handling: the background event is delivered to watches as it is queued, and
  * the app blocks immediately afterwards, so an app that only reads its own
  * event queue never sees it in time.
+ *
+ * iOS uses it too: an app in the background may not submit GPU work.
  */
 void GPU_SetPresentationSuspended(bool suspended);
+#if defined(DROID)
 // True once per detected mismatch between canvas and swapchain aspect.
 bool GPU_TakeSurfaceGeometryStale();
+#endif
 
 #endif
 

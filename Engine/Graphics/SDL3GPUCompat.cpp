@@ -6008,8 +6008,11 @@ void SDLCALL GPU_FlushBlitBuffer(void) {
 	flushNativeBlitBatch();
 }
 
-#if defined(DROID)
+#if defined(DROID) || defined(IOS)
+// On iOS too: an app in the background may not submit GPU work.
 static std::atomic<bool> presentationSuspended{false};
+#endif
+#if defined(DROID)
 static std::atomic<bool> swapchainNeedsRebuild{false};
 // Set when the presented canvas no longer matches the swapchain's shape; the
 // engine owns the geometry, so it clears this and recomputes.
@@ -6019,11 +6022,21 @@ bool GPU_TakeSurfaceGeometryStale() {
 	return surfaceGeometryStale.exchange(false, std::memory_order_acq_rel);
 }
 
+#endif
+
+#if defined(DROID) || defined(IOS)
 void GPU_SetPresentationSuspended(bool suspended) {
 	const bool wasSuspended = presentationSuspended.exchange(suspended, std::memory_order_acq_rel);
+#if defined(DROID)
 	if (wasSuspended && !suspended)
 		swapchainNeedsRebuild.store(true, std::memory_order_release);
+#else
+	(void)wasSuspended; // the iOS Metal layer survives a background trip
+#endif
 }
+#endif
+
+#if defined(DROID)
 
 /**
  * Rebinds the swapchain to the surface Android just handed back.
@@ -6067,10 +6080,12 @@ static bool rebuildSwapchainIfNeeded() {
 #endif
 
 void SDLCALL GPU_Flip(GPU_Target *target) {
-#if defined(DROID)
+#if defined(DROID) || defined(IOS)
 	// The surface may already be gone; presenting into it crashes in libvulkan.
 	if (presentationSuspended.load(std::memory_order_acquire))
 		return;
+#endif
+#if defined(DROID)
 	if (!rebuildSwapchainIfNeeded() || presentationSuspended.load(std::memory_order_acquire))
 		return;
 #endif
