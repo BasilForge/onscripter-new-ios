@@ -1,11 +1,14 @@
 #!/bin/bash
-# Runs the simulator build with the smoke-test game and checks it:
-#   - the app is still running 9 s after launch, survives a trip to the
-#     background during the video, and then reaches `end` by itself,
-#   - the log shows the lifecycle watch and a window at the screen's pixel size,
-#   - the screenshots are not a single colour,
+# Runs the simulator build with the smoke-test game and checks what the
+# simulator can show. SDL_GPU does not support the iOS Simulator (its Metal
+# device is Apple2-class, SDL needs Apple3), so drawing is checked on the phone.
+# Here:
+#   - the app starts, finds the game in Documents and loads the packed script,
+#   - the renderer gets as far as Metal and stops only on SDL's simulator limit,
+#   - the app survives a trip to the background and logs it,
 #   - no new crash report for onscripter-new.
-# Screenshots (shot-*.png), engine.log and the engine's own log files go to <out-dir>.
+# A screenshot (shot-resumed.png), engine.log (console) and engine-out.txt,
+# engine-err.txt (the log files) go to <out-dir>.
 #
 # Usage: ios-smoke.sh <simulator-zip> <game-dir> <out-dir>
 set -uo pipefail
@@ -34,7 +37,7 @@ unzip -q "$zip" -d "$work"
 app="$(find "$work" -maxdepth 2 -name '*.app' -type d | head -1)"
 [ -n "$app" ] || { echo "::error::smoke: no .app in $zip"; exit 1; }
 
-# The newest iPhone Pro Max the newest iOS runtime offers.
+# An iPhone Pro Max on the newest iOS runtime.
 runtime="$(xcrun simctl list runtimes -j | python3 -c '
 import json, sys
 r = [x for x in json.load(sys.stdin)["runtimes"] if x["platform"] == "iOS" and x["isAvailable"]]
@@ -64,38 +67,39 @@ cp -R "$game/." "$data/Documents/SmokeGame/"
 mkdir -p "$REPORTS"
 ls "$REPORTS" > "$work/reports-before"
 
-xcrun simctl launch --console-pty "$udid" "$BUNDLE" > "$out/engine.log" 2>&1 &
-started=$(date +%s)
-at() { # wait until $1 seconds after launch
-  local now=$(( $(date +%s) - started ))
-  [ "$now" -lt "$1" ] && sleep $(( $1 - now ))
-}
 running() {
   pgrep -x "$EXE" >/dev/null
 }
+# The launcher passes --use-logfile: after the first lines on the console, the
+# engine logs to Documents/SaveData/out.txt and err.txt.
+logtext() {
+  cat "$out/engine.log" "$data/Documents/SaveData/out.txt" "$data/Documents/SaveData/err.txt" 2>/dev/null
+}
+logged() { # wait up to $2 seconds for the line $1 in the log
+  local end=$(( $(date +%s) + $2 ))
+  until logtext | grep -qF "$1"; do
+    [ "$(date +%s)" -ge "$end" ] && return 1
+    sleep 1
+  done
+}
 
-at 4
-xcrun simctl io "$udid" screenshot "$out/shot-text.png" >/dev/null
-at 9
-running || fail "the app is not running 9 s after launch"
-xcrun simctl io "$udid" screenshot "$out/shot-video.png" >/dev/null
+xcrun simctl launch --console-pty "$udid" "$BUNDLE" > "$out/engine.log" 2>&1 &
+# A fresh CI simulator took about 5 minutes to start the first app.
+if ! logged "Trying to initialise Metal renderer" 600; then
+  fail "the engine did not reach the renderer within 10 minutes"
+fi
+sleep 5 # let the renderer finish starting, or show its error, before the background trip
 
-# Background and foreground while the video plays: Settings takes the screen,
-# then the app is brought back (simctl launch activates a running app).
-at 10
+# Background and foreground: Settings takes the screen, then the app is
+# brought back (simctl launch activates a running app).
 xcrun simctl launch "$udid" com.apple.Preferences >/dev/null
-at 15
+logged "lifecycle watch: did enter background" 30 || fail "the log has no 'lifecycle watch: did enter background'"
+sleep 3
 xcrun simctl launch "$udid" "$BUNDLE" >/dev/null
-at 18
+sleep 3
 running || fail "the app did not survive going to the background"
 xcrun simctl io "$udid" screenshot "$out/shot-resumed.png" >/dev/null
-
-# The script ends at about 23 s; give it a generous margin to quit by itself.
-while running && [ $(( $(date +%s) - started )) -lt 60 ]; do
-  sleep 1
-done
-running && fail "the app did not reach 'end' within 60 s"
-xcrun simctl io "$udid" screenshot "$out/shot-end.png" >/dev/null
+xcrun simctl terminate "$udid" "$BUNDLE" >/dev/null 2>&1
 
 # The engine logs to files under Documents/SaveData on iOS.
 for f in out.txt err.txt; do
@@ -110,44 +114,24 @@ if [ -n "$new_reports" ]; then
 fi
 
 logs="$(cat "$out"/engine*.log "$out"/engine-*.txt 2>/dev/null)"
-grep -q "lifecycle watch: did enter foreground" <<<"$logs" ||
-  fail "the log has no 'lifecycle watch: did enter foreground'"
+expect() {
+  grep -qF "$1" <<<"$logs" || fail "the log has no '$1'"
+}
+expect "/Documents/SmokeGame, "
+expect "Found script file!"
+expect "lifecycle watch registered: 1"
+expect "lifecycle watch: will enter foreground"
 
-python3 -m venv "$work/venv" && "$work/venv/bin/pip" -q install pillow
-
-# The window must be drawn at the screen's full pixel size, or the phone shows
-# it 3x blurry. Compared without orientation: screenshots may come portrait.
-window="$(grep -o 'iOS window: .* pixels' <<<"$logs" | head -1)"
-echo "${window:-no iOS window line in the log}"
-if ! "$work/venv/bin/python" - "$out/shot-text.png" "$window" <<'EOF'
-import re, sys
-from PIL import Image
-m = re.search(r"(\d+)x(\d+) pixels", sys.argv[2])
-shot = sorted(Image.open(sys.argv[1]).size)
-print(f"window pixels {m.groups() if m else None}, screenshot {shot}")
-sys.exit(0 if m and sorted(map(int, m.groups())) == shot else 1)
-EOF
-then
-  fail "the window's pixel size does not match the screen"
+# The only renderer failure allowed is SDL's own simulator limit.
+if grep -qF "Init Error" <<<"$logs" &&
+   ! grep -qF "Device does not meet the hardware requirements for SDL_GPU Metal" <<<"$logs"; then
+  fail "the renderer failed for another reason than the simulator's Metal limit"
 fi
-
-# A single-coloured screenshot means nothing was drawn. The CI simulator may
-# lack Metal, so this is a warning: the visual check then moves to the phone.
-for shot in shot-text.png shot-video.png shot-resumed.png; do
-  if ! "$work/venv/bin/python" - "$out/$shot" <<'EOF'
-import sys
-from PIL import Image, ImageStat
-stddev = max(ImageStat.Stat(Image.open(sys.argv[1]).convert("RGB")).stddev)
-print(f"{sys.argv[1]}: pixel stddev {stddev:.1f}")
-sys.exit(0 if stddev > 5 else 1)
-EOF
-  then
-    echo "::warning::smoke: $shot is a single colour; Metal may be unavailable in the CI simulator, check rendering on the phone"
-  fi
-done
+grep -qF "iOS window:" <<<"$logs" ||
+  echo "::notice::smoke: SDL_GPU has no Metal on the iOS Simulator; drawing, Arabic text and video are checked on the phone"
 
 if [ "$failed" -ne 0 ]; then
   echo "Smoke test FAILED; see $out"
   exit 1
 fi
-echo "Smoke test passed; screenshots in $out"
+echo "Smoke test passed; log and screenshot in $out"

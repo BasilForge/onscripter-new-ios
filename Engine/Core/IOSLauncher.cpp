@@ -72,7 +72,9 @@ std::optional<fs::path> findGameRoot(const fs::path &documents) {
 }
 
 std::vector<std::string> engineArguments(const fs::path &root) {
-	std::vector<std::string> arguments{"--root", root.string(), "--hwdecoder", "off"};
+	// --use-logfile: an app started from the home screen has no console, so the
+	// log goes to out.txt/err.txt in SaveData, readable through iTunes File Sharing.
+	std::vector<std::string> arguments{"--root", root.string(), "--hwdecoder", "off", "--use-logfile"};
 	std::error_code ec;
 	if (fs::is_regular_file(root / "ar.file", ec)) {
 		arguments.emplace_back("--game-script");

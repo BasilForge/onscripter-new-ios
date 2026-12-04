@@ -84,13 +84,13 @@ void engineArgumentsTests() {
 		const auto root = freshDir("args_ar");
 		writeFile(root / "ar.file");
 		writeFile(root / "default.cfg");
-		const std::vector<std::string> want{"--root", root.string(), "--hwdecoder", "off", "--game-script", "ar.file"};
+		const std::vector<std::string> want{"--root", root.string(), "--hwdecoder", "off", "--use-logfile", "--game-script", "ar.file"};
 		require(engineArguments(root) == want, "Arabic like Retroid");
 	}
 	{
 		const auto root = freshDir("args_en");
 		writeFile(root / "default.cfg");
-		const std::vector<std::string> want{"--root", root.string(), "--hwdecoder", "off"};
+		const std::vector<std::string> want{"--root", root.string(), "--hwdecoder", "off", "--use-logfile"};
 		require(engineArguments(root) == want, "English when ar.file is missing");
 	}
 }
