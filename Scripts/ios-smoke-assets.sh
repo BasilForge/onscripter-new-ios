@@ -25,7 +25,8 @@ cp "$src/default.cfg" "$out/"
 python3 "$root/Scripts/ons-script-pack.py" pack "$src/script.txt" "$out/script.file"
 
 ffmpeg -v error -y -f lavfi -i testsrc2=size=1920x1080 -frames:v 1 "$out/smoke/bg.png"
-ffmpeg -v error -y -f lavfi -i sine=frequency=440:duration=2 -c:a libvorbis "$out/smoke/beep.ogg"
+# ffmpeg's own vorbis encoder: Homebrew's ffmpeg no longer ships libvorbis.
+ffmpeg -v error -y -f lavfi -i sine=frequency=440:duration=2 -ac 2 -c:a vorbis -strict experimental "$out/smoke/beep.ogg"
 ffmpeg -v error -y -f lavfi -i testsrc=size=1280x720:rate=30:duration=4 \
   -f lavfi -i sine=frequency=660:duration=4 \
   -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest "$out/smoke/clip.mp4"
