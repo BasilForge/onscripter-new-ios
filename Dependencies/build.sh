@@ -903,6 +903,11 @@ cflags_ios=(
 
 cppflags_ios=(
     "-DIPHONE_OS_VERSION_MIN_REQUIRED=${IOS_MIN_VER}"
+    # The toolchain clang behind path/clang has no default SDK, and some
+    # packages (libpng's symbol table) run the preprocessor with CPPFLAGS only.
+    "-isysroot ${IOS_SDK_PATH}/${IOS_PLATFORM}${IOS_SDK}.sdk"
+    "${APPLE_ARCH[@]}"
+    "${IOS_VERSION_FLAG}=${MIOS_VER_MIN}"
 )
 
 ldflags_ios=(
