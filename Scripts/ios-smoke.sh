@@ -118,6 +118,7 @@ expect() {
   grep -qF "$1" <<<"$logs" || fail "the log has no '$1'"
 }
 expect "/Documents/SmokeGame, "
+expect "backup exclusion 1/1" # the game folder, and nothing else, is kept out of iCloud backup
 expect "/SmokeGame/language_ar/:" # default.cfg read (lang-dir)
 expect "/SaveData/iOSSmokeTest/:" # script.file read (its ;gameid names the save folder)
 expect "lifecycle watch registered: 1"

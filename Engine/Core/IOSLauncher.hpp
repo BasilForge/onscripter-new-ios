@@ -32,6 +32,11 @@ std::vector<std::string> engineArguments(const std::filesystem::path &root);
 // Returns the number of files copied. Never overwrites.
 size_t importRetroidSaves(const std::filesystem::path &root, const std::filesystem::path &saveRoot);
 
+// What to keep out of iCloud backup: root when the game sits in its own folder; when its
+// contents sit straight in documents, every entry there except SaveData and ons.cfg.
+// Sorted by name.
+std::vector<std::filesystem::path> backupExclusions(const std::filesystem::path &root, const std::filesystem::path &documents);
+
 // Marks path with kCFURLIsExcludedFromBackupKey. IOS builds only; false on failure.
 bool excludeFromBackup(const std::filesystem::path &path);
 

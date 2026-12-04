@@ -138,12 +138,34 @@ void importRetroidSavesTests() {
 	}
 }
 
+void backupExclusionsTests() {
+	using IOSLauncher::backupExclusions;
+	{
+		const auto docs = freshDir("backup_folder");
+		writeFile(docs / "Umineko" / "game.hash");
+		writeFile(docs / "SaveData" / "UminekoPS3ficationAr" / "gloval.sav");
+		const std::vector<fs::path> want{docs / "Umineko"};
+		require(backupExclusions(docs / "Umineko", docs) == want, "game folder excluded, SaveData untouched");
+	}
+	{
+		const auto docs = freshDir("backup_flat");
+		writeFile(docs / "game.hash");
+		writeFile(docs / "ar.file");
+		writeFile(docs / "sound" / "bgm.ogg");
+		writeFile(docs / "ons.cfg");
+		writeFile(docs / "SaveData" / "UminekoPS3ficationAr" / "gloval.sav");
+		const std::vector<fs::path> want{docs / "ar.file", docs / "game.hash", docs / "sound"};
+		require(backupExclusions(docs, docs) == want, "contents in Documents: everything but SaveData and ons.cfg");
+	}
+}
+
 } // namespace
 
 int main() {
 	findGameRootTests();
 	engineArgumentsTests();
 	importRetroidSavesTests();
+	backupExclusionsTests();
 #ifndef IOS
 	require(!IOSLauncher::excludeFromBackup(freshDir("backup")), "backup exclusion is iOS only");
 #endif

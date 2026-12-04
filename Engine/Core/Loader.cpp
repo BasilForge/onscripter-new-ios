@@ -852,12 +852,17 @@ int main(int argc, char **argv) {
 			                         "Game files not found.\n"
 			                         "Copy the whole Umineko folder into this app's folder (Files → On My iPhone → Umineko), then open the app again.",
 			                         nullptr);
-			return 0;
+			// Returning from SDL_main leaves iOS a live process with no window: tapping the
+			// icon after copying the game would show a black screen.
+			ctrl.quit(0);
 		}
 		const size_t imported = IOSLauncher::importRetroidSaves(*root, documents / "SaveData");
-		const bool excluded   = IOSLauncher::excludeFromBackup(*root);
-		std::snprintf(iosLauncherLog, sizeof(iosLauncherLog), "iOS launcher: game at %s, %zu Retroid save files imported, backup exclusion %s\n",
-		              root->string().c_str(), imported, excluded ? "set" : "failed");
+		const auto exclusions = IOSLauncher::backupExclusions(*root, documents);
+		size_t excluded       = 0;
+		for (const auto &path : exclusions)
+			excluded += IOSLauncher::excludeFromBackup(path);
+		std::snprintf(iosLauncherLog, sizeof(iosLauncherLog), "iOS launcher: game at %s, %zu Retroid save files imported, backup exclusion %zu/%zu\n",
+		              root->string().c_str(), imported, excluded, exclusions.size());
 		iosArguments.emplace_back(argc > 0 && argv[0] ? argv[0] : "onscripter-new");
 		for (auto &argument : IOSLauncher::engineArguments(*root))
 			iosArguments.push_back(std::move(argument));

@@ -88,6 +88,20 @@ size_t importRetroidSaves(const fs::path &root, const fs::path &saveRoot) {
 	       importFolder(root / "ONScripter-RU" / "SaveData" / "UminekoPS3ficationEn", saveRoot / "UminekoPS3ficationEn");
 }
 
+std::vector<fs::path> backupExclusions(const fs::path &root, const fs::path &documents) {
+	if (root != documents)
+		return {root};
+	std::vector<fs::path> entries;
+	std::error_code ec;
+	for (fs::directory_iterator it(documents, ec), end; !ec && it != end; it.increment(ec)) {
+		const auto name = it->path().filename();
+		if (name != "SaveData" && name != "ons.cfg")
+			entries.push_back(it->path());
+	}
+	std::sort(entries.begin(), entries.end());
+	return entries;
+}
+
 #ifdef IOS
 bool excludeFromBackup(const fs::path &path) {
 	const std::string native = path.string();
