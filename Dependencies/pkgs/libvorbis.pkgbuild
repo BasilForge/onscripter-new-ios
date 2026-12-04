@@ -24,7 +24,7 @@ configopts=(
 prebuild() {
     pushd "$pkgname-$pkgver" &>/dev/null
     
-    if [ "$(getTarget)" == "darwin-macOS" ]; then
+    if [ "$(getTarget)" == "darwin-macOS" ] || [ "$(getTarget)" == "darwin-iOS" ]; then
         apply_patch "${sources[2]}"
     fi
 

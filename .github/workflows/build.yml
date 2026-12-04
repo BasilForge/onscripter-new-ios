@@ -46,6 +46,46 @@ jobs:
           path: DerivedData/Release/onscripter-new-macos-${{ matrix.package-arch }}.zip
           if-no-files-found: error
 
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: device
+            sys: iOS
+            pkg-opt: -i
+            check: ios
+          - target: simulator
+            sys: iOSSimulator
+            pkg-opt: -S
+            check: iossim
+    env:
+      DEPS: DerivedData/${{ matrix.sys }}-aarch64/Dependencies/onscrlib
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install build tools
+        run: brew install autoconf automake libtool cmake meson ninja nasm pkg-config
+      - name: Platform check rejects a missing build
+        run: "! bash Scripts/ios-check-platform.sh \"$RUNNER_TEMP\" ${{ matrix.check }} 16.0"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.DEPS }}
+          key: ios-${{ matrix.target }}-${{ hashFiles('Dependencies/**') }}
+      - name: Build dependencies
+        working-directory: Dependencies
+        run: ./build.sh ${{ matrix.pkg-opt }} -m 16.0 -o "$GITHUB_WORKSPACE/$DEPS" onscrlib
+      - name: Check dependency platform
+        run: bash Scripts/ios-check-platform.sh "$DEPS/lib" ${{ matrix.check }} 16.0
+      - name: Upload dependency logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-deps-logs-${{ matrix.target }}
+          path: Dependencies/log
+          if-no-files-found: ignore
+
   windows-ucrt64:
     runs-on: windows-latest
     timeout-minutes: 90

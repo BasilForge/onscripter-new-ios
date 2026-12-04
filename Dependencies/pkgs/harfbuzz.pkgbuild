@@ -118,6 +118,27 @@ endian = 'little'
 needs_exe_wrapper = true
 EOF
         meson_cross_args=(--cross-file "$meson_cross")
+    elif [ "$(getTarget)" == "darwin-iOS" ]; then
+        # Sysroot, arch and minimum version come in through CFLAGS/LDFLAGS.
+        local meson_cross="$PWD/ons-ios-cross.ini"
+        cat > "$meson_cross" <<EOF
+[binaries]
+c = '$meson_cc'
+cpp = '$meson_cxx'
+ar = 'ar'
+strip = 'strip'
+pkg-config = 'pkg-config'
+
+[host_machine]
+system = 'darwin'
+cpu_family = 'aarch64'
+cpu = 'aarch64'
+endian = 'little'
+
+[properties]
+needs_exe_wrapper = true
+EOF
+        meson_cross_args=(--cross-file "$meson_cross")
     fi
 
     export CC="$meson_cc"

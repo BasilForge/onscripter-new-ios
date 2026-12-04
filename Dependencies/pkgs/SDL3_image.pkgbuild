@@ -123,7 +123,7 @@ configure() {
         "${cmake_compiler_opts[@]}" \
         -DCMAKE_C_FLAGS="$lcf" \
         -DCMAKE_EXE_LINKER_FLAGS="$llf" \
-        "${cmake_tool_opts[@]}" \
+        "${cmake_tool_opts[@]}" $(apple_cmake_opts) \
         "${cmakeopts[@]}" &>"$logfile" || ret=$?
 
     if (( ret )); then

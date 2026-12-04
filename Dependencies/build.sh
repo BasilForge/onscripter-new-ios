@@ -78,9 +78,11 @@ cat <<EndOfHelp
     -i          build for iOS. You are inspired to specify a correct architecture.
                 System default compilers will be used.
 
+    -S          build for the iOS simulator (arm64), otherwise like -i.
+
     -m  <ver>   sets the version of iOS or macOS to build for.  The appropriate
                 SDKs and compilers must be installed.  Defaults to macOS 14.0
-                or iOS 17.0.
+                or iOS 16.0.
 
     -a  <arch>  sets the iOS or macOS architecture to build for.  May be specified
                 multiple times to pass multiple -arch flags to the compiler.
@@ -108,7 +110,7 @@ list_packages() {
 # Handle all of the options passed to the script.
 
 APPLE_MACOS_FLOOR=14.0
-APPLE_IOS_FLOOR=17.0
+APPLE_IOS_FLOOR=16.0
 
 apple_version_macro() {
     local version="$1"
@@ -174,6 +176,9 @@ APPLE_ARCH=()
 MIOS_VER_MIN=$APPLE_IOS_FLOOR
 IOS_MIN_VER=$(apple_version_macro "$MIOS_VER_MIN")
 IOS_SDK=
+# iPhoneOS for devices, iPhoneSimulator for -S; both are the darwin-iOS target.
+IOS_PLATFORM=iPhoneOS
+IOS_VERSION_FLAG=-mios-version-min
 DROID_DEFAULT_TRIPLE="aarch64-linux-android"
 ANDROID_API=""
 ANDROID_NDK_VERSION=""
@@ -194,7 +199,7 @@ SLIM_BUILD=true
 USE_CURL=false
 USE_OPENSSL=false
 
-while getopts O:defphilm:a:o:r:b:c:g: o; do
+while getopts O:defphiSlm:a:o:r:b:c:g: o; do
     case "$o" in
         O)
             if [ ${OPTARG:0:1} = '-' ]; then
@@ -236,7 +241,11 @@ while getopts O:defphilm:a:o:r:b:c:g: o; do
         c)
             CROSS_BUILD=true
             CROSS_TRIPLE="$OPTARG";;
-        i)
+        i|S)
+            if [ "$o" == "S" ]; then
+                IOS_PLATFORM=iPhoneSimulator
+                IOS_VERSION_FLAG=-mios-simulator-version-min
+            fi
             CROSS_BUILD=true
             CROSS_SHIM=false
             CROSS_TRIPLE="arm64-apple-darwin"
@@ -798,7 +807,7 @@ getArch() {
 case $(getHost) in
     darwin-macOS)
         MAC_SDK_PATH="`xcode-select -print-path`/Platforms/MacOSX.platform/Developer/SDKs"
-        IOS_SDK_PATH="`xcode-select -print-path`/Platforms/iPhoneOS.platform/Developer/SDKs"
+        IOS_SDK_PATH="`xcode-select -print-path`/Platforms/${IOS_PLATFORM}.platform/Developer/SDKs"
 
         if [ ! -d "${MAC_SDK_PATH}/MacOSX${MAC_SDK}.sdk" ]; then
             if [ -d "${MAC_SDK_PATH}/MacOSX.sdk" ]; then
@@ -812,14 +821,14 @@ case $(getHost) in
             fi
         fi
 
-        if [ ! -d "${IOS_SDK_PATH}/iPhoneOS${IOS_SDK}.sdk" ]; then
-            if [ -d "${IOS_SDK_PATH}/iPhoneOS.sdk" ]; then
+        if [ ! -d "${IOS_SDK_PATH}/${IOS_PLATFORM}${IOS_SDK}.sdk" ]; then
+            if [ -d "${IOS_SDK_PATH}/${IOS_PLATFORM}.sdk" ]; then
                 IOS_SDK=""
             else
-                IOS_SDK="$(find_apple_sdk "$IOS_SDK_PATH" "iPhoneOS" "$APPLE_IOS_FLOOR")"
+                IOS_SDK="$(find_apple_sdk "$IOS_SDK_PATH" "${IOS_PLATFORM}" "$APPLE_IOS_FLOOR")"
             fi
 
-            if [ "${IOS_SDK}" == "" ] && [ ! -d "${IOS_SDK_PATH}/iPhoneOS.sdk" ]; then
+            if [ "${IOS_SDK}" == "" ] && [ ! -d "${IOS_SDK_PATH}/${IOS_PLATFORM}.sdk" ]; then
                 error_out "No installed iOS %s+ SDK found, cannot continue" "$APPLE_IOS_FLOOR"
             fi
         fi
@@ -886,10 +895,10 @@ configopts_ios=(
 
 cflags_ios=(
     "-O"
-    "-isysroot ${IOS_SDK_PATH}/iPhoneOS${IOS_SDK}.sdk"
-    "-F${IOS_SDK_PATH}/iPhoneOS${IOS_SDK}.sdk/System/Library/Frameworks"
+    "-isysroot ${IOS_SDK_PATH}/${IOS_PLATFORM}${IOS_SDK}.sdk"
+    "-F${IOS_SDK_PATH}/${IOS_PLATFORM}${IOS_SDK}.sdk/System/Library/Frameworks"
     "${APPLE_ARCH[@]}"
-    "-mios-version-min=${MIOS_VER_MIN}"
+    "${IOS_VERSION_FLAG}=${MIOS_VER_MIN}"
 )
 
 cppflags_ios=(
@@ -897,11 +906,20 @@ cppflags_ios=(
 )
 
 ldflags_ios=(
-    "-Wl,-syslibroot,${IOS_SDK_PATH}/iPhoneOS${IOS_SDK}.sdk"
-    "-F${IOS_SDK_PATH}/iPhoneOS${IOS_SDK}.sdk/System/Library/Frameworks"
+    "-Wl,-syslibroot,${IOS_SDK_PATH}/${IOS_PLATFORM}${IOS_SDK}.sdk"
+    "-F${IOS_SDK_PATH}/${IOS_PLATFORM}${IOS_SDK}.sdk/System/Library/Frameworks"
     "${APPLE_ARCH[@]}"
-    "-mios-version-min=${MIOS_VER_MIN}"
+    "${IOS_VERSION_FLAG}=${MIOS_VER_MIN}"
 )
+
+# CMake has to be told it cross-compiles for iOS, or it configures a macOS build.
+apple_cmake_opts() {
+    if [ "$(getTarget)" == "darwin-iOS" ]; then
+        local sysroot=iphoneos
+        [ "$IOS_PLATFORM" == "iPhoneSimulator" ] && sysroot=iphonesimulator
+        echo "-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=$sysroot -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=$MIOS_VER_MIN"
+    fi
+}
 
 if $SLIM_BUILD; then
     if in_array "$APPLE_ARCH" "-arch x86_64"; then
