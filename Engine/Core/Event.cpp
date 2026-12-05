@@ -8,6 +8,7 @@
  */
 
 #include "Engine/Core/ONScripter.hpp"
+#include "Engine/Core/InputPolicy.hpp"
 #include "Engine/Components/Async.hpp"
 #include "Engine/Components/Fonts.hpp"
 #include "Engine/Components/Joystick.hpp"
@@ -2944,6 +2945,50 @@ ONScripter::EventProcessingState::EventProcessingState(unsigned int _handler) {
 	handler     = _handler;
 }
 
+// Enter and Space, from the keyboard or a pad button that maps to them, act on the press and once:
+// the press goes on as its release, and the real release and auto-repeats are dropped (InputPolicy::confirmKey).
+// The handlers dispatch on the event type, so changing the type is enough.
+static InputPolicy::ConfirmKey applyConfirmKeyPolicy(SDL_Event &event, bool btndownFlag) {
+	SDL_Scancode scancode{SDL_SCANCODE_UNKNOWN};
+	bool down{false};
+	bool repeat{false};
+	switch (event.type) {
+		case SDL_KEYDOWN:
+		case SDL_KEYUP:
+			scancode = onsKeyboardScancode(event.key);
+			down     = event.type == SDL_KEYDOWN;
+			repeat   = event.key.repeat;
+			break;
+#if ONS_USE_SDL3
+		case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+		case SDL_EVENT_GAMEPAD_BUTTON_UP:
+			scancode = joyCtrl.transGamepadButton(event.gbutton.button, event.gbutton.which);
+			down     = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+			break;
+#endif
+		case SDL_JOYBUTTONDOWN:
+		case SDL_JOYBUTTONUP:
+			scancode = joyCtrl.transButton(event.jbutton.button, event.jbutton.which);
+			down     = event.type == SDL_JOYBUTTONDOWN;
+			break;
+		default:
+			return InputPolicy::ConfirmKey::Pass;
+	}
+	const bool isConfirm = scancode == SDL_SCANCODE_RETURN || scancode == SDL_SCANCODE_KP_ENTER || scancode == SDL_SCANCODE_SPACE;
+	const auto decision  = InputPolicy::confirmKey(isConfirm, down, repeat, btndownFlag);
+	if (decision == InputPolicy::ConfirmKey::ActNow) {
+		if (event.type == SDL_KEYDOWN)
+			event.type = SDL_KEYUP;
+#if ONS_USE_SDL3
+		else if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
+			event.type = SDL_EVENT_GAMEPAD_BUTTON_UP;
+#endif
+		else if (event.type == SDL_JOYBUTTONDOWN)
+			event.type = SDL_JOYBUTTONUP;
+	}
+	return decision;
+}
+
 void ONScripter::runEventLoop() {
 	Lock lock(&ons.registeredCRActions);
 
@@ -2956,6 +3001,9 @@ void ONScripter::runEventLoop() {
 		localEventQueue.pop_back();
 		if (event->type == SDL_KEYDOWN || event->type == SDL_KEYUP)
 			++framePacingTelemetry.keyEvents;
+		// A dropped release or repeat: the batch-end event is still queued, so the loop goes on to the next event.
+		if (applyConfirmKeyPolicy(*event, btndown_flag) == InputPolicy::ConfirmKey::Swallow)
+			continue;
 
 		endOfEventBatch = false;
 

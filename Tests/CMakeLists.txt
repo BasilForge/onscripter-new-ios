@@ -84,6 +84,7 @@ add_ons_test(touch_gestures_tests
 	TouchGesturesTests.cpp
 	"${ONS_SOURCE_ROOT}/Engine/Core/TouchGestures.cpp"
 )
+add_ons_test(input_policy_tests InputPolicyTests.cpp)
 
 if(ONS_BUILD_FUZZERS)
 	if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
