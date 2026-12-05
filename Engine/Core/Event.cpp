@@ -1504,10 +1504,12 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 			framePacingTelemetry.targetFrameNanos = timeThisFrame;
 			framePacingTelemetry.waitTargetNanos  = waitThisFrame;
 		}
+		// Woken early by input or finished work: this frame is due now, not a whole period after the wake,
+		// so it moves the game by the idle time alone; the period it does not wait must not count.
+		const bool wokeEarly = resetFramePacing && idleWokeEarly;
 		if (resetFramePacing) {
 			accumulatedOvershootNanos = 0;
-			// Woken early by input or finished work: this frame is due now, not a whole period after the wake.
-			lastFlipTimeNanos         = idleWokeEarly ? thisCallTimeNanos - nanosPerFrame : thisCallTimeNanos;
+			lastFlipTimeNanos         = wokeEarly ? thisCallTimeNanos - nanosPerFrame : thisCallTimeNanos;
 			frameTailEstimateNanos    = 0;
 			resetFramePacing          = false;
 			idleWokeEarly             = false;
@@ -1526,7 +1528,7 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 		if (collectFramePacingTelemetry)
 			framePacingTelemetry.waitTargetNanos = waitThisFrame;
 
-		const uint64_t gameAdvanceNanos = nanosPerFrame * (framesOvershoot + 1) + idleAdvance;
+		const uint64_t gameAdvanceNanos = nanosPerFrame * (framesOvershoot + (wokeEarly ? 0 : 1)) + idleAdvance;
 		advanceGameState(gameAdvanceNanos);
 		if (save_load_overlay_active) {
 			stepSaveLoadOverlay();
@@ -1672,7 +1674,8 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 			++framePacingTelemetry.undershootFrames;
 			framePacingTelemetry.undershootNanos += targetThisFrame - iterationNanos;
 		}
-		const uint64_t frameNanos = iterationNanos + idleAdvance;
+		// A woken-early frame's lastFlipTimeNanos sits one period before the wake: that period never passed.
+		const uint64_t frameNanos = iterationNanos + idleAdvance - (wokeEarly ? std::min(iterationNanos, nanosPerFrame) : 0);
 		if (collectFramePacingTelemetry && frameEndNanos >= lastFlipTimeNanos) {
 			// Superskip runs the game ahead of real time on purpose, so its frames
 			// stay out of the pacing figures and game_time_ratio.
