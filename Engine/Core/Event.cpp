@@ -175,6 +175,10 @@ struct PerfOverlayState {
 
 	unsigned cores{0};
 
+	// iOS: how long the last tap waited between the gesture recogniser and
+	// touchEvent, in ms. Negative until the first tap.
+	double tapAgeMs{-1.0};
+
 	void push(double ms) {
 		frameMs[samplesWritten % PERF_HISTORY_SAMPLES] = static_cast<float>(ms);
 		++samplesWritten;
@@ -462,9 +466,10 @@ static void iosPushKey(SDL_WindowID windowID, SDL_Scancode scancode, SDL_Keycode
 	SDL_PushEvent(&event);
 }
 
-// Turns the recogniser's actions into events the engine already handles, as
-// TouchInput.java does: a click is that many fingers down and up, which the
-// grouping in fetchEventsToQueue counts into a mouse button.
+// Turns the recogniser's actions into events the engine already handles. A click
+// is one finger down and up whose finger id is the finger count, which touchEvent
+// turns into a mouse button: the shape the grouping in fetchEventsToQueue builds
+// from TouchInput.java's separate fingers, without its MAX_TOUCH_TAP_TIMESPAN hold.
 static void iosPushGestureActions(const std::vector<TouchGestures::Action> &actions, SDL_Window *window,
                                   int pixelW, int pixelH, float pointsPerPixelX, float pointsPerPixelY) {
 	using Kind               = TouchGestures::Action::Kind;
@@ -479,11 +484,11 @@ static void iosPushGestureActions(const std::vector<TouchGestures::Action> &acti
 		onsSetTouchPointer(static_cast<int>(event.motion.x), static_cast<int>(event.motion.y));
 		SDL_PushEvent(&event);
 	};
-	auto finger = [&](Uint32 type, int index, float x, float y) {
+	auto finger = [&](Uint32 type, int fingers, float x, float y) {
 		SDL_Event event{};
 		event.type             = type;
 		event.tfinger.touchID  = kSyntheticTouchId;
-		event.tfinger.fingerID = index;
+		event.tfinger.fingerID = fingers;
 		event.tfinger.x        = x / pixelW;
 		event.tfinger.y        = y / pixelH;
 		event.tfinger.pressure = 1.0f;
@@ -498,10 +503,8 @@ static void iosPushGestureActions(const std::vector<TouchGestures::Action> &acti
 				break;
 			case Kind::Click:
 				motion(action.x, action.y);
-				for (int i = 0; i < action.fingers; i++)
-					finger(SDL_EVENT_FINGER_DOWN, i, action.x, action.y);
-				for (int i = 0; i < action.fingers; i++)
-					finger(SDL_EVENT_FINGER_UP, i, action.x, action.y);
+				finger(SDL_EVENT_FINGER_DOWN, action.fingers, action.x, action.y);
+				finger(SDL_EVENT_FINGER_UP, action.fingers, action.x, action.y);
 				break;
 			case Kind::Wheel: {
 				SDL_Event event{};
@@ -757,15 +760,15 @@ void ONScripter::fetchEventsToQueue() {
 #endif
 	};
 
-	// Finger events the grouping below counts into a mouse button. On iOS only
-	// the recogniser's own clicks: real touches go to the recogniser.
+	// Finger events the grouping below counts into a mouse button. None on iOS:
+	// real touches go to the recogniser, whose clicks already carry the finger
+	// count, and grouping them would hold each tap for MAX_TOUCH_TAP_TIMESPAN.
 	auto isGroupedFinger = [](const SDL_Event &e) {
-		if (e.type != SDL_FINGERDOWN && e.type != SDL_FINGERUP)
-			return false;
 #if defined(IOS)
-		return e.tfinger.touchID == kSyntheticTouchId;
+		(void)e;
+		return false;
 #else
-		return true;
+		return e.type == SDL_FINGERDOWN || e.type == SDL_FINGERUP;
 #endif
 	};
 
@@ -812,11 +815,6 @@ void ONScripter::fetchEventsToQueue() {
 		}
 
 		if (!queueEmpty) {
-#if defined(IOS)
-			// The grouping above may have taken a real touch off the queue.
-			if (iosGestureEvent(event, window.sdlWindow(), publishedInputContext()))
-				continue;
-#endif
 			//sendToLog(LogLevel::Error, "Updating from %d last timestamp with %d current %d\n",
 			//			event->type, event->common.timestamp, SDL_GetTicks());
 			lastTimeStamp = onsEventTimestampMs(event);
@@ -997,6 +995,13 @@ void ONScripter::updateFpsCounter(double averageFrameMs, double lastFrameMs) {
 	              perfFormatPercent(perfOverlay.threadCpuPercent).c_str(),
 	              perfOverlay.cores);
 	perfOverlay.bodyLines[1] = buffer;
+#if defined(IOS)
+	// On this line, not FRAME's: that one already fills the panel's width.
+	if (perfOverlay.tapAgeMs >= 0.0) {
+		std::snprintf(buffer, sizeof(buffer), "   tap %.1f ms", perfOverlay.tapAgeMs);
+		perfOverlay.bodyLines[1] += buffer;
+	}
+#endif
 
 	std::snprintf(buffer, sizeof(buffer), "RSS %s   GPU %s",
 	              perfFormatKb(perfOverlay.residentKb).c_str(),
@@ -2132,6 +2137,13 @@ bool ONScripter::touchEvent(SDL_Event &event, EventProcessingState &state) {
 
 	//sendToLog(LogLevel::Error, "Finger prevention %d %d (num %d)\n",
 	//			last_touchswipe_time, event.tfinger.timestamp, onsTouchFingerId(event.tfinger));
+
+#if defined(IOS)
+	// The overlay's tap figure. SDL_PushEvent stamps the recogniser's events, so
+	// this is how long the tap waited between the recogniser and here.
+	if (event.type == SDL_FINGERUP)
+		perfOverlay.tapAgeMs = static_cast<double>(SDL_GetTicksNS() - event.tfinger.timestamp) / 1e6;
+#endif
 
 	// Prevent extra clicks right after scrolling
 	if (last_touchswipe_time + MAX_TOUCH_SWIPE_TIMESPAN >= event.tfinger.timestamp)
