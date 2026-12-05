@@ -1670,6 +1670,9 @@ private:
 	uint64_t current_game_state_advance_nanos{0};
 	uint64_t idle_game_state_advance_nanos{0};
 	uint64_t current_frame_nanos{1000000000 / DEFAULT_FPS};
+	// Telemetry: pixels the HUD clears and redraws, and pixels composited to the screen.
+	uint64_t hud_redraw_pixels{0};
+	uint64_t composite_pixels{0};
 	bool saveNextFrame{false};
 	Clock warpClock;
 	float warpSpeed{0};

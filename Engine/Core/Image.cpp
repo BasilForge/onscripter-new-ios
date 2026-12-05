@@ -1374,6 +1374,7 @@ use buttons & text this way */
 	GPU_SetClipRect(target, canvas_clip_dst);
 	gpu.clear(target);
 	GPU_UnsetClip(target);
+	hud_redraw_pixels += static_cast<uint64_t>(canvas_clip_dst.w * canvas_clip_dst.h);
 
 	//canvas_clip_dst is used for text only which doesn't occupy the whole canvas
 	RenderRect middle_of_canvas{camera.center_pos.x, camera.center_pos.y, static_cast<float>(window.script_width), static_cast<float>(window.script_height)};

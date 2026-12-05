@@ -15,6 +15,7 @@
 #include "Engine/Graphics/GPU.hpp"
 #include "Engine/Graphics/SDL3GPUShaders/SDL3GPUShaders.hpp"
 #include "Support/FileDefs.hpp"
+#include "Support/WorkScheduler.hpp"
 #include "Resources/Support/Resources.hpp"
 
 #include <algorithm>
@@ -6079,34 +6080,51 @@ static bool rebuildSwapchainIfNeeded() {
 }
 #endif
 
-void SDLCALL GPU_Flip(GPU_Target *target) {
+/**
+ * Test hook: ONS_SDL3_GPU_SIMULATE_PRESENT_HZ=<hz> makes every present wait for
+ * the next tick of a fixed hz grid, like a display slower than the engine.
+ */
+static void waitForSimulatedPresentTick() {
+	static const uint64_t periodNanos = [] {
+		const char *value = onsSDLGetEnv("ONS_SDL3_GPU_SIMULATE_PRESENT_HZ");
+		const long hz     = value ? std::strtol(value, nullptr, 10) : 0;
+		return hz > 0 ? 1000000000ULL / static_cast<uint64_t>(hz) : 0ULL;
+	}();
+	if (!periodNanos)
+		return;
+	static WorkSignal tick; // never notified, so waitUntil sleeps precisely to the deadline
+	const uint64_t now = WorkSchedule::now();
+	tick.waitUntil(tick.snapshot(), now - now % periodNanos + periodNanos);
+}
+
+bool SDLCALL GPU_Flip(GPU_Target *target) {
 #if defined(DROID) || defined(IOS)
 	// The surface may already be gone; presenting into it crashes in libvulkan.
 	if (presentationSuspended.load(std::memory_order_acquire))
-		return;
+		return false;
 #endif
 #if defined(DROID)
 	if (!rebuildSwapchainIfNeeded() || presentationSuspended.load(std::memory_order_acquire))
-		return;
+		return false;
 #endif
 	if (!rendererState.device || !rendererState.window)
-		return;
+		return false;
 	flushNativeBlitBatch();
 	if (!target)
 		target = rendererState.current_context_target;
 	if (!ensureTargetBacking(target))
-		return;
+		return false;
 
 	SDL_GPUCommandBuffer *commands = SDL_AcquireGPUCommandBuffer(rendererState.device);
 	if (!commands)
-		return;
+		return false;
 
 	SDL_GPUTexture *swapchainTexture = nullptr;
 	Uint32 width = 0;
 	Uint32 height = 0;
 	if (!SDL_AcquireGPUSwapchainTexture(commands, rendererState.window, &swapchainTexture, &width, &height) || !swapchainTexture) {
 		SDL_CancelGPUCommandBuffer(commands);
-		return;
+		return false;
 	}
 
 #if defined(DROID)
@@ -6165,6 +6183,8 @@ void SDLCALL GPU_Flip(GPU_Target *target) {
 
 	presentTarget(target, commands, swapchainTexture, width, height);
 	submitGPUCommandBuffer(commands);
+	waitForSimulatedPresentTick();
+	return true;
 }
 
 void SDLCALL GPU_RectangleFilled2(GPU_Target *target, GPU_Rect rect, SDL_Color color) {

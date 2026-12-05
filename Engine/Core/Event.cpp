@@ -97,6 +97,11 @@ struct FramePacingTelemetry {
 	double lastFpsDisplayValue{0};
 	double minFpsDisplayValue{0};
 	double maxFpsDisplayValue{0};
+	uint64_t gameNanos{0};
+	// Counted even with telemetry off: the perf overlay shows the drops.
+	uint64_t presentedFrames{0};
+	uint64_t droppedFlips{0};
+	uint64_t keyEvents{0};
 };
 
 static FramePacingTelemetry framePacingTelemetry;
@@ -956,6 +961,14 @@ void ONScripter::updateFpsCounter(double averageFrameMs, double lastFrameMs) {
 
 	const double targetMs = 1000.0 / std::max(1.0f, effectiveRefreshRate());
 
+	// Presents the renderer dropped during the last full second.
+	static uint64_t dropWindowStartNanos = 0, dropsAtWindowStart = 0, dropsLastSecond = 0;
+	if (dropWindowStartNanos == 0 || nowNanos - dropWindowStartNanos >= 1000 * NANOS_PER_MILLISECOND) {
+		dropsLastSecond      = dropWindowStartNanos ? framePacingTelemetry.droppedFlips - dropsAtWindowStart : 0;
+		dropsAtWindowStart   = framePacingTelemetry.droppedFlips;
+		dropWindowStartNanos = nowNanos;
+	}
+
 	char buffer[192];
 	std::snprintf(buffer, sizeof(buffer), "FPS %.1f   low %.1f   high %.1f",
 	              displayed_fps,
@@ -963,8 +976,8 @@ void ONScripter::updateFpsCounter(double averageFrameMs, double lastFrameMs) {
 	              bestMs > 0.0 ? 1000.0 / bestMs : 0.0);
 	fps_overlay_text = buffer;
 
-	std::snprintf(buffer, sizeof(buffer), "FRAME %.1f ms   worst %.1f ms   target %.1f ms",
-	              averageFrameMs, worstMs, targetMs);
+	std::snprintf(buffer, sizeof(buffer), "FRAME %.1f ms   worst %.1f ms   target %.1f ms   drop %llu",
+	              averageFrameMs, worstMs, targetMs, static_cast<unsigned long long>(dropsLastSecond));
 	perfOverlay.bodyLines[0] = buffer;
 
 	std::snprintf(buffer, sizeof(buffer), "CPU %s   loop %s   %u cores",
@@ -1007,6 +1020,11 @@ void ONScripter::printFramePacingTelemetry() const {
 	                                            : 0.0;
 	const double fpsDisplayMaxFrameMs = static_cast<double>(framePacingTelemetry.fpsDisplayMaxFrameNanos) /
 	                                    static_cast<double>(NANOS_PER_MILLISECOND);
+	const double presented = static_cast<double>(std::max<uint64_t>(framePacingTelemetry.presentedFrames, 1));
+	const double gameTimeRatio = framePacingTelemetry.totalFrameNanos
+	                                 ? static_cast<double>(framePacingTelemetry.gameNanos) /
+	                                       static_cast<double>(framePacingTelemetry.totalFrameNanos)
+	                                 : 0.0;
 	std::printf("Frame pacing telemetry: frames=%llu average_frame_ms=%.3f max_frame_ms=%.3f "
 	            "target_frame_ms=%.3f wait_target_ms=%.3f overshoot_frames=%llu overshoot_ms=%.3f "
 	            "downtime_polls=%llu downtime_work_polls=%llu precise_sleep_calls=%llu "
@@ -1014,7 +1032,8 @@ void ONScripter::printFramePacingTelemetry() const {
 	            "fps_display_average_frame_ms=%.3f fps_display_max_frame_ms=%.3f "
 	            "last_fps_display_frame_ms=%.3f last_fps_display_value=%.3f "
 	            "min_fps_display_value=%.3f max_fps_display_value=%.3f "
-	            "idle_waits=%llu idle_ms=%.3f\n",
+	            "idle_waits=%llu idle_ms=%.3f presented_frames=%llu dropped_flips=%llu "
+	            "hud_px_per_frame=%.0f composite_px_per_frame=%.0f game_time_ratio=%.3f key_events=%llu\n",
 	            static_cast<unsigned long long>(framePacingTelemetry.frames),
 	            averageFrameMs,
 	            maxFrameMs,
@@ -1036,7 +1055,13 @@ void ONScripter::printFramePacingTelemetry() const {
 	            framePacingTelemetry.minFpsDisplayValue,
 	            framePacingTelemetry.maxFpsDisplayValue,
 	            static_cast<unsigned long long>(framePacingTelemetry.idleWaits),
-	            static_cast<double>(framePacingTelemetry.idleNanos) / NANOS_PER_MILLISECOND);
+	            static_cast<double>(framePacingTelemetry.idleNanos) / NANOS_PER_MILLISECOND,
+	            static_cast<unsigned long long>(framePacingTelemetry.presentedFrames),
+	            static_cast<unsigned long long>(framePacingTelemetry.droppedFlips),
+	            static_cast<double>(hud_redraw_pixels) / presented,
+	            static_cast<double>(composite_pixels) / presented,
+	            gameTimeRatio,
+	            static_cast<unsigned long long>(framePacingTelemetry.keyEvents));
 }
 
 /**
@@ -1432,7 +1457,10 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 		if (collectFramePacingTelemetry)
 			framePacingTelemetry.waitTargetNanos = waitThisFrame;
 
-		advanceGameState(nanosPerFrame * (framesOvershoot + 1) + idleAdvance);
+		const uint64_t gameAdvanceNanos = nanosPerFrame * (framesOvershoot + 1) + idleAdvance;
+		if (collectFramePacingTelemetry)
+			framePacingTelemetry.gameNanos += gameAdvanceNanos;
+		advanceGameState(gameAdvanceNanos);
 		if (save_load_overlay_active) {
 			stepSaveLoadOverlay();
 		} else if (allow_rendering) {
@@ -1542,7 +1570,10 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 			if (cursor)
 				SDL_SetCursor(nullptr);
 			if (screenChanged && !window.getFullscreenFix() && should_flip) {
-				GPU_Flip(screen_target);
+				if (GPU_Flip(screen_target))
+					++framePacingTelemetry.presentedFrames;
+				else
+					++framePacingTelemetry.droppedFlips;
 				screenChanged = false;
 				gpu.clearWholeTarget(screen_target);
 				fps_overlay_refresh_required = false;
@@ -2845,6 +2876,8 @@ void ONScripter::runEventLoop() {
 	while (true) {
 		*event = localEventQueue.back();
 		localEventQueue.pop_back();
+		if (event->type == SDL_KEYDOWN || event->type == SDL_KEYUP)
+			++framePacingTelemetry.keyEvents;
 
 		endOfEventBatch = false;
 

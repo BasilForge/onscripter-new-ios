@@ -1982,6 +1982,7 @@ void ONScripter::combineWithCamera(RenderImage *scene, RenderImage *hud, RenderT
 	gpu.copyGPUImage(scene, &combined_camera, nullptr, dst);
 	GPU_SetBlending(scene, true);
 	gpu.copyGPUImage(hud, &camera.center_pos, nullptr, dst);
+	composite_pixels += static_cast<uint64_t>(combined_camera.w * combined_camera.h); // the HUD copy covers the same size
 
 	if (needs_screenshot)
 		createScreenshot(scene, &combined_camera, hud, &camera.center_pos);

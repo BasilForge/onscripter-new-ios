@@ -311,7 +311,8 @@ void SDLCALL GPU_BlitTransform(GPU_Image *image, GPU_Rect *src_rect, GPU_Target 
 void SDLCALL GPU_TriangleBatch(GPU_Image *image, GPU_Target *target, unsigned short num_vertices, float *values, unsigned int num_indices, unsigned short *indices, GPU_BatchFlagEnum flags);
 void SDLCALL GPU_TriangleBatchRGBA(GPU_Image *image, GPU_Target *target, unsigned short num_vertices, const GPU_TriangleBatchVertex *vertices, unsigned int num_indices, const unsigned short *indices);
 void SDLCALL GPU_FlushBlitBuffer(void);
-void SDLCALL GPU_Flip(GPU_Target *target);
+// True when a swapchain image was presented; false when the frame was dropped.
+bool SDLCALL GPU_Flip(GPU_Target *target);
 
 #if defined(DROID) || defined(IOS)
 /**
