@@ -61,12 +61,10 @@ const float MAX_AUTO_FPS{360.0f};
 // agree and no frame is shown for an uneven number of refreshes.
 const float DROID_MAX_AUTO_FPS{60.0f};
 #endif
-#if defined(DROID) || defined(IOS)
-// How long to idle per iteration while Android holds the surface. Short enough
-// that the resume is picked up without a visible delay, long enough that the
-// loop costs nothing meanwhile.
-const uint32_t DROID_BACKGROUND_IDLE_MS{50};
-#endif
+// How long to idle per iteration while nothing can be seen (the mobile app in the
+// background, a minimized or hidden PC window). Short enough that the return is
+// picked up without a visible delay, long enough that the loop costs nothing meanwhile.
+const uint32_t BACKGROUND_IDLE_MS{50};
 const uint64_t NANOS_PER_MILLISECOND{1000000ULL};
 const uint64_t STALE_FRAME_BASELINE_NS{250ULL * NANOS_PER_MILLISECOND};
 const uint64_t FPS_DISPLAY_UPDATE_INTERVAL_NS{250ULL * NANOS_PER_MILLISECOND};
@@ -1392,6 +1390,29 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 	bool resetFramePacing      = lastFlipTimeNanos == 0 || thisCallTimeNanos - lastFlipTimeNanos > STALE_FRAME_BASELINE_NS;
 
 	do {
+#if !defined(DROID) && !defined(IOS)
+		// A minimized or hidden window shows nothing, so the loop idles the way
+		// the mobile background does instead of running at the display rate.
+		// The slept time still reaches the game clock below.
+		{
+			static bool windowHidden = false;
+			const bool hidden = window.sdlWindow() &&
+			                    (SDL_GetWindowFlags(window.sdlWindow()) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED));
+			if (hidden != windowHidden) {
+				windowHidden = hidden;
+				if (hidden)
+					sendToLog(LogLevel::Info, "window hidden: frame loop at %u Hz\n", 1000 / BACKGROUND_IDLE_MS);
+				else
+					sendToLog(LogLevel::Info, "window visible: frame loop at full rate\n");
+			}
+			if (hidden) {
+				const auto wake           = mainThreadWork.snapshot();
+				const uint64_t sleepStart = highResolutionTicksNanos();
+				mainThreadWork.waitUntil(wake, WorkSchedule::now() + BACKGROUND_IDLE_MS * NANOS_PER_MILLISECOND);
+				idle_game_state_advance_nanos += highResolutionTicksNanos() - sleepStart;
+			}
+		}
+#endif
 		const uint64_t idleAdvance = idle_game_state_advance_nanos;
 		idle_game_state_advance_nanos = 0;
 		if (idleAdvance) {
@@ -1416,7 +1437,7 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 		const auto backgroundWake = mainThreadWork.snapshot();
 		if (droidInBackground.load(std::memory_order_acquire)) {
 			allow_rendering = false;
-			mainThreadWork.waitUntil(backgroundWake, WorkSchedule::now() + DROID_BACKGROUND_IDLE_MS * NANOS_PER_MILLISECOND);
+			mainThreadWork.waitUntil(backgroundWake, WorkSchedule::now() + BACKGROUND_IDLE_MS * NANOS_PER_MILLISECOND);
 		}
 
 		// Android asks for memory back on its own schedule, including as the

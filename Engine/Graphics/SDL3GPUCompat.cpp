@@ -6118,6 +6118,12 @@ bool SDLCALL GPU_Flip(GPU_Target *target) {
 		target = rendererState.current_context_target;
 	if (!ensureTargetBacking(target))
 		return false;
+#if !defined(DROID) && !defined(IOS)
+	// A minimized window has no image to present into, and asking SDL for one
+	// anyway costs about 1.6 ms of CPU each time (Vulkan on Windows).
+	if (SDL_GetWindowFlags(rendererState.window) & SDL_WINDOW_MINIMIZED)
+		return false;
+#endif
 
 	SDL_GPUCommandBuffer *commands = SDL_AcquireGPUCommandBuffer(rendererState.device);
 	if (!commands)
