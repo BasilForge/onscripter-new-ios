@@ -5277,7 +5277,22 @@ GPU_Target *SDLCALL GPU_InitRendererByID(GPU_RendererID renderer_request, Uint16
 	if (!rendererState.device)
 		return nullptr;
 
-	rendererState.window = SDL_CreateWindow("onscripter-new", w, h, SDL_flags);
+	if (telemetryValueEnabled(onsSDLGetEnv("ONS_OFFSCREEN_WINDOW"))) {
+		// For tests run beside someone using the PC: the window is born off every screen and out of the
+		// taskbar, since the engine does not handle window messages until it has loaded, so a launcher
+		// cannot move it away before then.
+		SDL_PropertiesID props = SDL_CreateProperties();
+		SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "onscripter-new");
+		SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, -7000);
+		SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, -7000);
+		SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, w);
+		SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, h);
+		SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, static_cast<Sint64>(SDL_flags | SDL_WINDOW_UTILITY));
+		rendererState.window = SDL_CreateWindowWithProperties(props);
+		SDL_DestroyProperties(props);
+	} else {
+		rendererState.window = SDL_CreateWindow("onscripter-new", w, h, SDL_flags);
+	}
 	if (!rendererState.window) {
 		GPU_Quit();
 		return nullptr;
