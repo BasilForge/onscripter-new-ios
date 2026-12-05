@@ -550,11 +550,16 @@ void ONScripter::initSDL() {
 	SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
 	SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
 #endif
+	// SDL keeps the display awake for as long as video is up unless told otherwise.
+	// The display may sleep while the player reads; the frame loop keeps it awake
+	// only while the game moves on its own (auto mode, skip, a video).
+	SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1");
 
 	if (!onsSDLInitSubSystem(SDL_INIT_VIDEO | SDL_INIT_TIMER | SDL_INIT_AUDIO)) {
 		errorAndExit("Couldn't initialize SDL", SDL_GetError(), "Init Error", true);
 		return; //dummy
 	}
+	sendToLog(LogLevel::Info, "screensaver enabled=%d\n", SDL_ScreenSaverEnabled() ? 1 : 0);
 
 	mainThreadId = SDL_GetThreadID(nullptr);
 

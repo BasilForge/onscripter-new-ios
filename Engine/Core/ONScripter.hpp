@@ -1688,6 +1688,8 @@ private:
 	bool actionsReleasedByInput{false};
 	// The idle wait ended on new work, not on its deadline: the next frame need not wait out a whole period.
 	bool idleWokeEarly{false};
+	// The frame loop asked SDL to keep the display from sleeping (auto mode, skip or a video).
+	bool displayKeptAwake{false};
 	uint64_t current_frame_nanos{1000000000 / DEFAULT_FPS};
 	// Telemetry: pixels the HUD clears and redraws, and pixels composited to the screen.
 	uint64_t hud_redraw_pixels{0};

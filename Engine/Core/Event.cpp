@@ -1474,6 +1474,22 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 			if (perf_overlay_enabled)
 				perfNoteSection(context, highResolutionTicksNanos());
 		}
+
+		// The game moves on its own with no one touching the screen: keep the display awake.
+		// SDL calls this the screen saver; on iOS it is the auto-lock (UIKit wants this main thread).
+		// A video counts while its layer plays: video_skip_mode stays set after a skippable one ends.
+		auto videoLayer         = getLayer<MediaLayer>(video_layer, false);
+		const bool videoPlaying = videoLayer && videoLayer->isPlaying(false);
+		if (const bool keepAwake = automode_flag || (skip_mode & (SKIP_NORMAL | SKIP_TO_WAIT | SKIP_SUPERSKIP)) || videoPlaying;
+		    keepAwake != displayKeptAwake) {
+			displayKeptAwake = keepAwake;
+			if (keepAwake)
+				SDL_DisableScreenSaver();
+			else
+				SDL_EnableScreenSaver();
+			sendToLog(LogLevel::Info, "screensaver enabled=%d (auto %d skip 0x%x video %d)\n", SDL_ScreenSaverEnabled() ? 1 : 0,
+			          automode_flag ? 1 : 0, skip_mode & (SKIP_NORMAL | SKIP_TO_WAIT | SKIP_SUPERSKIP), videoPlaying ? 1 : 0);
+		}
 		uint64_t framesOvershoot = 0;
 		uint64_t nanosPerFrame   = fps->nanosPerFrame();
 		current_frame_nanos = nanosPerFrame;
