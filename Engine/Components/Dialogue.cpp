@@ -1422,13 +1422,16 @@ void DialogueController::renderDialogueToTarget(RenderTarget *dst, RenderRect *d
 		if (wndCtrl.usingDynamicTextWindow && nameLayouted) {
 			wndCtrl.updateTextboxExtension(true);
 			nameRenderState.dst.target = dst;
-			//dlgCtrl.nameRenderState.dstClip = // think it can be ignored for debug?
+			// A redraw of part of the window clears only that part, so the name stays inside it too.
+			RenderRect *const savedNameClip = nameRenderState.dstClip;
+			nameRenderState.dstClip         = dstClip;
 			nameRenderState.offset = wndCtrl.getPrintableNameBoxRegion();
 			nameRenderState.offset.x += (camera ? ons.camera.center_pos.x : 0);
 			nameRenderState.offset.y += (camera ? ons.camera.center_pos.y : 0);
 			nameRenderState.offset.x -= nameRenderState.bounds.x;
 			nameRenderState.offset.y -= nameRenderState.bounds.y;
 			render(nameRenderState);
+			nameRenderState.dstClip = savedNameClip;
 		}
 
 		if (dialogueRenderState.segmentIndex != -1) {

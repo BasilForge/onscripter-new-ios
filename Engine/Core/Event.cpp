@@ -2826,6 +2826,9 @@ void ONScripter::advanceGameState(uint64_t ns) {
 }
 
 void ONScripter::constantRefresh() {
+	// A flush outside constant refresh only ORs its modes in, so this is the
+	// script asking for a redraw since the last frame (new text or a name, say).
+	const bool scriptRequestedRefresh = constant_refresh_mode != REFRESH_NONE_MODE;
 
 	if (proceedAnimation() >= 0) {
 		if (!before_dirty_rect_scene.isEmpty() || !before_dirty_rect_hud.isEmpty() || camera.has_moved) {
@@ -2884,8 +2887,13 @@ void ONScripter::constantRefresh() {
 		flush(CONSTANT_REFRESH_MODE | REFRESH_BEFORESCENE_MODE, scene_rect, hud_rect, effect_rect_cleanup, false);
 	} else if (display_mode & DISPLAY_MODE_TEXT) {
 		//When we are in DISPLAY_MODE_TEXT (and normal mode) we don't clear our rects.
-		//This is incorrect (due to animations/quakes) for cr. Make sure we at least have this part in CR
-		addTextWindowClip(before_dirty_rect_hud);
+		//The whole window is redrawn only when something in it may have changed; otherwise only
+		//the dirty rects are, which while a page waits is just the arrow's.
+		const bool textWindowChanged = wndCtrl.extension != lastTextWindowExtension || textBoxOpacity != lastTextBoxOpacity;
+		lastTextWindowExtension      = wndCtrl.extension;
+		lastTextBoxOpacity           = textBoxOpacity;
+		if (scriptRequestedRefresh || dlgCtrl.hasRenderingWork() || camera.has_moved || camera.isMoving() || textWindowChanged)
+			addTextWindowClip(before_dirty_rect_hud);
 		//Our CR mode is always resetted due to specific style of CR.
 		//alphaBlendText gives proper hud_gpu to us, but we (may) update it with our cursors
 		if (constant_refresh_mode != REFRESH_NONE_MODE)

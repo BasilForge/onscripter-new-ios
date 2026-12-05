@@ -915,6 +915,9 @@ public:
 	// Text box opacity in percent (textboxopacity): 100 draws it as designed, 0 hides it, up to 200 darkens it
 	// (drawn a second time on top). The text itself is unaffected.
 	int textBoxOpacity{100};
+	// The text window as constantRefresh last saw it: a change redraws the whole window.
+	int lastTextWindowExtension{-1};
+	int lastTextBoxOpacity{-1};
 	void drawTextBoxImage(RenderImage *image, const std::function<void()> &draw);
 	RenderImage *cursor_gpu{nullptr};
 
