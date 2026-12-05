@@ -15,11 +15,12 @@ namespace InputPolicy {
 enum class ConfirmKey { Pass, ActNow, Swallow };
 
 // What the event loop does with a key or button event.
-// isConfirm: RETURN, KP_ENTER or SPACE. btndownFlag: the script asked for key-down events.
-// A confirm key acts on its press, once: its release and its auto-repeats do nothing.
+// actsOnPress: a confirm key (RETURN, KP_ENTER, SPACE) or one that moves the highlight or turns a page.
+// btndownFlag: the script asked for key-down events.
+// Such a key acts on its press, once: its release and its auto-repeats do nothing.
 // Nothing is remembered between events, so a press whose release was lost still acts.
-constexpr ConfirmKey confirmKey(bool isConfirm, bool down, bool repeat, bool btndownFlag) {
-	if (!isConfirm || btndownFlag)
+constexpr ConfirmKey confirmKey(bool actsOnPress, bool down, bool repeat, bool btndownFlag) {
+	if (!actsOnPress || btndownFlag)
 		return ConfirmKey::Pass;
 	return down && !repeat ? ConfirmKey::ActNow : ConfirmKey::Swallow;
 }

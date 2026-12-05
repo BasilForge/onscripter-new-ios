@@ -2976,8 +2976,10 @@ ONScripter::EventProcessingState::EventProcessingState(unsigned int _handler) {
 	handler     = _handler;
 }
 
-// Enter and Space, from the keyboard or a pad button that maps to them, act on the press and once:
-// the press goes on as its release, and the real release and auto-repeats are dropped (InputPolicy::confirmKey).
+// Enter and Space, and the keys that move the highlight or turn a page (the arrows, which the D-pad and
+// the stick map to, and their letter aliases), act on the press and once: the press goes on as its
+// release, and the real release and auto-repeats are dropped (InputPolicy::confirmKey). A move and the
+// confirm after it then act in the order they were pressed, even when the keys overlap.
 // The handlers dispatch on the event type, so changing the type is enough.
 static InputPolicy::ConfirmKey applyConfirmKeyPolicy(SDL_Event &event, bool btndownFlag) {
 	SDL_Scancode scancode{SDL_SCANCODE_UNKNOWN};
@@ -3005,8 +3007,13 @@ static InputPolicy::ConfirmKey applyConfirmKeyPolicy(SDL_Event &event, bool btnd
 		default:
 			return InputPolicy::ConfirmKey::Pass;
 	}
-	const bool isConfirm = scancode == SDL_SCANCODE_RETURN || scancode == SDL_SCANCODE_KP_ENTER || scancode == SDL_SCANCODE_SPACE;
-	const auto decision  = InputPolicy::confirmKey(isConfirm, down, repeat, btndownFlag);
+	// keyPressEvent's moves: arrows and h/l (page), k/p (up), j/n (down).
+	const bool actsOnPress = scancode == SDL_SCANCODE_RETURN || scancode == SDL_SCANCODE_KP_ENTER || scancode == SDL_SCANCODE_SPACE ||
+	                         scancode == SDL_SCANCODE_UP || scancode == SDL_SCANCODE_DOWN || scancode == SDL_SCANCODE_LEFT ||
+	                         scancode == SDL_SCANCODE_RIGHT || scancode == SDL_SCANCODE_H || scancode == SDL_SCANCODE_L ||
+	                         scancode == SDL_SCANCODE_K || scancode == SDL_SCANCODE_P || scancode == SDL_SCANCODE_J ||
+	                         scancode == SDL_SCANCODE_N;
+	const auto decision = InputPolicy::confirmKey(actsOnPress, down, repeat, btndownFlag);
 	if (decision == InputPolicy::ConfirmKey::ActNow) {
 		if (event.type == SDL_KEYDOWN)
 			event.type = SDL_KEYUP;
@@ -3180,7 +3187,9 @@ void ONScripter::runEventLoop() {
 					case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
 #if !defined(DROID)
 						auto ke = joyCtrl.transGamepadAxis(event->gaxis);
-						if (onsKeyboardScancode(ke.key) != SDL_SCANCODE_UNKNOWN) {
+						// The stick moves like the arrows it maps to: on its push, once.
+						if (onsKeyboardScancode(ke.key) != SDL_SCANCODE_UNKNOWN &&
+						    applyConfirmKeyPolicy(ke, btndown_flag) != InputPolicy::ConfirmKey::Swallow) {
 							if (ke.type == SDL_KEYDOWN)
 								translateKeyDownEvent(ke, state, ret, ctrl_toggle);
 							else
@@ -3205,7 +3214,9 @@ void ONScripter::runEventLoop() {
 					case SDL_JOYAXISMOTION: {
 #if !defined(DROID)
 						auto ke = joyCtrl.transAxis(event->jaxis);
-						if (onsKeyboardScancode(ke.key) != SDL_SCANCODE_UNKNOWN) {
+						// The stick moves like the arrows it maps to: on its push, once.
+						if (onsKeyboardScancode(ke.key) != SDL_SCANCODE_UNKNOWN &&
+						    applyConfirmKeyPolicy(ke, btndown_flag) != InputPolicy::ConfirmKey::Swallow) {
 							if (ke.type == SDL_KEYDOWN)
 								translateKeyDownEvent(ke, state, ret, ctrl_toggle);
 							else
