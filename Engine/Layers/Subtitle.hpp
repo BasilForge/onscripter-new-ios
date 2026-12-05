@@ -23,8 +23,10 @@
 
 class SubtitleLayer : public Layer {
 	float ratio_x{0.75}, ratio_y{0.75};
-	// ns per frame, current decoder position + decode_rate, current display position
-	uint64_t decode_rate{0}, decoded_timestamp{0}, display_timestamp{0}; // All values are in ns
+	// ns per frame, current decoder position + decode_rate
+	uint64_t decode_rate{0}, decoded_timestamp{0}; // All values are in ns
+	// current display position in ns: the decoder thread reads it to stay a bounded way ahead
+	std::atomic<uint64_t> display_timestamp{0};
 	bool startDecoding();
 	void endDecoding();
 	bool clockProceed();

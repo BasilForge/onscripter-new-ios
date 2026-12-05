@@ -11,6 +11,8 @@
 #include "Engine/Core/ONScripter.hpp"
 #include "Engine/Components/Async.hpp"
 
+#include <algorithm>
+
 /* Subtitle wrapper */
 
 SubtitleLayer::SubtitleLayer(unsigned int w, unsigned int h, BaseReader **br, unsigned int scale_x, unsigned int scale_y) {
@@ -108,6 +110,8 @@ bool SubtitleLayer::update(bool /*old*/) {
 		if (frameQueue.size() == frameQueueMaxSize)
 			break;
 		SDL_UnlockMutex(frameQueueMutex);
+		// The decoder may be asleep ahead of where the display was, and the display has jumped past it.
+		SDL_SemPost(frameQueueSpaceSemaphore);
 		onsWaitSemaphoreTimeout(frameQueueDataSemaphore, 8);
 		SDL_LockMutex(frameQueueMutex);
 	}
@@ -218,6 +222,10 @@ void SubtitleLayer::renderImageSet(std::vector<SubtitleImage> &imgs) {
 }
 
 void SubtitleLayer::doDecoding() {
+	// Unchanged subtitles push no frame, so a full queue alone never holds the decoder back after the last change:
+	// it would run through the timeline at full speed. It also waits once this far past the shown position,
+	// at least two of its 50 ms waits, so a small rate does not fall behind the display while it sleeps.
+	const uint64_t maxLeadNanos = std::max<uint64_t>(frameQueueMaxSize * decode_rate, 100000000);
 	while (true) {
 		while (!should_finish.load(std::memory_order_acquire)) {
 			if (async.threadShutdownRequested) {
@@ -226,13 +234,11 @@ void SubtitleLayer::doDecoding() {
 			}
 
 			SDL_mutexP(frameQueueMutex);
-			if (frameQueue.size() >= frameQueueMaxSize) {
-				SDL_mutexV(frameQueueMutex);
-				onsWaitSemaphoreTimeout(frameQueueSpaceSemaphore, 50);
-			} else {
-				SDL_mutexV(frameQueueMutex);
+			const bool wait = frameQueue.size() >= frameQueueMaxSize || decoded_timestamp > display_timestamp + maxLeadNanos;
+			SDL_mutexV(frameQueueMutex);
+			if (!wait)
 				break;
-			}
+			onsWaitSemaphoreTimeout(frameQueueSpaceSemaphore, 50);
 		}
 
 		// Finish if requested
