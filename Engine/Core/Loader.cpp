@@ -88,7 +88,7 @@ void *__wrap_SDL_LoadObject(const char *sofile) {
 
 [[noreturn]] static void performTerminate(const char *message) {
 	sendToLog(LogLevel::Error, "%s\nExiting...\n", message);
-	SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, VERSION_STR1, message, nullptr);
+	onsShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, VERSION_STR1, message, nullptr);
 	ctrl.quit(-1);
 }
 

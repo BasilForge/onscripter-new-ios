@@ -483,7 +483,19 @@ inline bool onsWaitSemaphoreTimeout(SDL_sem *sem, int timeoutMS) {
 	return onsWaitSemaphoreTimeoutResult(sem, timeoutMS) == 0;
 }
 
+// Test runs beside someone using the PC (ONS_OFFSCREEN_WINDOW, see GPU_InitRendererByID) put no dialog on their screen:
+// the caller has logged the message, and the box counts as closed without a button (buttonId -1).
+inline bool onsDialogsSuppressed() {
+	const char *value = onsSDLGetEnv("ONS_OFFSCREEN_WINDOW");
+	return value && *value && SDL_strcmp(value, "0") != 0;
+}
+
 inline bool onsShowMessageBox(const SDL_MessageBoxData *data, int *buttonId) {
+	if (onsDialogsSuppressed()) {
+		if (buttonId)
+			*buttonId = -1;
+		return true;
+	}
 #if defined(ONS_USE_SDL3)
 	return SDL_ShowMessageBox(data, buttonId);
 #else
@@ -492,6 +504,8 @@ inline bool onsShowMessageBox(const SDL_MessageBoxData *data, int *buttonId) {
 }
 
 inline bool onsShowSimpleMessageBox(Uint32 flags, const char *title, const char *message, SDL_Window *window) {
+	if (onsDialogsSuppressed())
+		return true;
 #if defined(ONS_USE_SDL3)
 	return SDL_ShowSimpleMessageBox(static_cast<SDL_MessageBoxFlags>(flags), title, message, window);
 #else
