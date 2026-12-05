@@ -822,8 +822,8 @@ void ONScripter::fetchEventsToQueue() {
 }
 
 float ONScripter::effectiveRefreshRate() const {
-	if (force_fps_override && game_fps > 0)
-		return static_cast<float>(game_fps);
+	if (forced_fps > 0)
+		return static_cast<float>(forced_fps);
 
 	float detected_fps = window.currentDisplayRefreshRate();
 	if (detected_fps >= MIN_AUTO_FPS && detected_fps <= MAX_AUTO_FPS)

@@ -1610,7 +1610,7 @@ public:
 	float effectiveRefreshRate() const;
 	double currentScriptFrameDeltaScale() const;
 	int game_fps{0};
-	bool force_fps_override{false};
+	int forced_fps{0}; // --force-fps: paces the frames; game_fps stays the script's setfps rate
 	bool should_flip{true};
 
 private:

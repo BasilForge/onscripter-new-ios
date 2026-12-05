@@ -737,11 +737,11 @@ void ONScripter::initSDL() {
 	}
 #endif
 
+	// Pacing only. Kept apart from game_fps, which the script's setfps sets (Umineko's
+	// boot does) and which stays the rate the script writes its per-frame steps for.
 	auto forcedFPS = ons_cfg_options.find("force-fps");
-	if (forcedFPS != ons_cfg_options.end()) {
-		game_fps = std::stoi(forcedFPS->second);
-		force_fps_override = true;
-	}
+	if (forcedFPS != ons_cfg_options.end())
+		forced_fps = std::stoi(forcedFPS->second);
 
 	camera.pos.x = 0;
 	camera.pos.y = 0;
