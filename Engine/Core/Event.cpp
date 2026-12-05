@@ -29,6 +29,7 @@
 
 #ifdef IOS
 #include "Engine/Core/TouchGestures.hpp"
+#include "Support/Apple/UIKitWrapper.hpp"
 #include <optional>
 #include <vector>
 #endif
@@ -826,12 +827,18 @@ float ONScripter::effectiveRefreshRate() const {
 		return static_cast<float>(forced_fps);
 
 	float detected_fps = window.currentDisplayRefreshRate();
-	if (detected_fps >= MIN_AUTO_FPS && detected_fps <= MAX_AUTO_FPS)
+	if (detected_fps >= MIN_AUTO_FPS && detected_fps <= MAX_AUTO_FPS) {
 #if defined(DROID)
 		return std::min(detected_fps, DROID_MAX_AUTO_FPS);
+#elif defined(IOS)
+		// Low Power Mode or a hot phone holds the display at 60 Hz; waitEvent's
+		// once-a-second probe picks the change up and drops it when it clears.
+		const int cap = iosDisplayRateCapHz();
+		return cap > 0 ? std::min(detected_fps, static_cast<float>(cap)) : detected_fps;
 #else
 		return detected_fps;
 #endif
+	}
 
 	if (game_fps > 0)
 		return static_cast<float>(game_fps);
@@ -1515,16 +1522,8 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 				break;
 			uint64_t ticksNowNanos = highResolutionTicksNanos();
 			uint64_t frameElapsed  = ticksNowNanos - lastFlipTimeNanos;
-			if (frameElapsed >= waitThisFrame) {
-				if (frameElapsed > targetThisFrame) {
-					accumulatedOvershootNanos += frameElapsed - targetThisFrame;
-					if (collectFramePacingTelemetry) {
-						++framePacingTelemetry.overshootFrames;
-						framePacingTelemetry.overshootNanos += frameElapsed - targetThisFrame;
-					}
-				}
+			if (frameElapsed >= waitThisFrame)
 				break;
-			}
 			// We don't want to be precise in SSKIP mode
 			if (skip_mode & SKIP_SUPERSKIP)
 				break;
@@ -1590,8 +1589,18 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 #endif
 
 		//sendToLog(LogLevel::Info,"  flipped -- aimed for %i ms, took %i ms\n", constant_refresh_interval, ticksNow - lastFlipTime);
-		const uint64_t frameEndNanos = highResolutionTicksNanos();
-		const uint64_t frameNanos    = (frameEndNanos >= lastFlipTimeNanos ? frameEndNanos - lastFlipTimeNanos : 0) + idleAdvance;
+		const uint64_t frameEndNanos  = highResolutionTicksNanos();
+		const uint64_t iterationNanos = frameEndNanos >= lastFlipTimeNanos ? frameEndNanos - lastFlipTimeNanos : 0;
+		// The whole frame counts, present included: a display slower than the
+		// target (vsync, nextDrawable) must not slow the game clock down with it.
+		if (iterationNanos > targetThisFrame) {
+			accumulatedOvershootNanos += iterationNanos - targetThisFrame;
+			if (collectFramePacingTelemetry) {
+				++framePacingTelemetry.overshootFrames;
+				framePacingTelemetry.overshootNanos += iterationNanos - targetThisFrame;
+			}
+		}
+		const uint64_t frameNanos = iterationNanos + idleAdvance;
 		if (collectFramePacingTelemetry && frameEndNanos >= lastFlipTimeNanos) {
 			++framePacingTelemetry.frames;
 			framePacingTelemetry.totalFrameNanos += frameNanos;

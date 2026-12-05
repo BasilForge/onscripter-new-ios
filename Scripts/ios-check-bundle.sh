@@ -56,10 +56,11 @@ if [ "$orientations" != "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientat
   echo "UISupportedInterfaceOrientations: '$orientations', want landscape left and right only"
   fails=1
 fi
-# SDL configures scenes itself (SDL docs/INTRO-xcode.md); 60 fps keeps the battery.
+# SDL configures scenes itself (SDL docs/INTRO-xcode.md).
 absent UIApplicationSceneManifest
 absent UIMainStoryboardFile
-absent CADisableMinimumFrameDurationOnPhone
+# ProMotion phones draw up to 120 Hz (engine-perf design 2026-12-05).
+expect CADisableMinimumFrameDurationOnPhone true
 
 executable="$app/onscripter-new"
 if [ -f "$executable" ]; then
