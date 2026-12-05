@@ -84,6 +84,9 @@ struct FramePacingTelemetry {
 	uint64_t waitTargetNanos{0};
 	uint64_t overshootFrames{0};
 	uint64_t overshootNanos{0};
+	uint64_t undershootFrames{0};
+	uint64_t undershootNanos{0};
+	uint64_t superskipFrames{0};
 	uint64_t downtimePolls{0};
 	uint64_t downtimeWorkPolls{0};
 	uint64_t preciseSleepCalls{0};
@@ -1040,7 +1043,8 @@ void ONScripter::printFramePacingTelemetry() const {
 	            "last_fps_display_frame_ms=%.3f last_fps_display_value=%.3f "
 	            "min_fps_display_value=%.3f max_fps_display_value=%.3f "
 	            "idle_waits=%llu idle_ms=%.3f presented_frames=%llu dropped_flips=%llu "
-	            "hud_px_per_frame=%.0f composite_px_per_frame=%.0f game_time_ratio=%.3f key_events=%llu\n",
+	            "hud_px_per_frame=%.0f composite_px_per_frame=%.0f game_time_ratio=%.3f key_events=%llu "
+	            "undershoot_frames=%llu undershoot_ms=%.3f superskip_frames=%llu\n",
 	            static_cast<unsigned long long>(framePacingTelemetry.frames),
 	            averageFrameMs,
 	            maxFrameMs,
@@ -1068,7 +1072,10 @@ void ONScripter::printFramePacingTelemetry() const {
 	            static_cast<double>(hud_redraw_pixels) / presented,
 	            static_cast<double>(composite_pixels) / presented,
 	            gameTimeRatio,
-	            static_cast<unsigned long long>(framePacingTelemetry.keyEvents));
+	            static_cast<unsigned long long>(framePacingTelemetry.keyEvents),
+	            static_cast<unsigned long long>(framePacingTelemetry.undershootFrames),
+	            static_cast<double>(framePacingTelemetry.undershootNanos) / NANOS_PER_MILLISECOND,
+	            static_cast<unsigned long long>(framePacingTelemetry.superskipFrames));
 }
 
 /**
@@ -1465,8 +1472,6 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 			framePacingTelemetry.waitTargetNanos = waitThisFrame;
 
 		const uint64_t gameAdvanceNanos = nanosPerFrame * (framesOvershoot + 1) + idleAdvance;
-		if (collectFramePacingTelemetry)
-			framePacingTelemetry.gameNanos += gameAdvanceNanos;
 		advanceGameState(gameAdvanceNanos);
 		if (save_load_overlay_active) {
 			stepSaveLoadOverlay();
@@ -1599,12 +1604,23 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 				++framePacingTelemetry.overshootFrames;
 				framePacingTelemetry.overshootNanos += iterationNanos - targetThisFrame;
 			}
+		} else if (collectFramePacingTelemetry && iterationNanos < targetThisFrame && !(skip_mode & SKIP_SUPERSKIP)) {
+			// Still advanced a whole frame: the game clock runs ahead by this much.
+			++framePacingTelemetry.undershootFrames;
+			framePacingTelemetry.undershootNanos += targetThisFrame - iterationNanos;
 		}
 		const uint64_t frameNanos = iterationNanos + idleAdvance;
 		if (collectFramePacingTelemetry && frameEndNanos >= lastFlipTimeNanos) {
-			++framePacingTelemetry.frames;
-			framePacingTelemetry.totalFrameNanos += frameNanos;
-			framePacingTelemetry.maxFrameNanos = std::max(framePacingTelemetry.maxFrameNanos, frameNanos);
+			// Superskip runs the game ahead of real time on purpose, so its frames
+			// stay out of the pacing figures and game_time_ratio.
+			if (skip_mode & SKIP_SUPERSKIP) {
+				++framePacingTelemetry.superskipFrames;
+			} else {
+				++framePacingTelemetry.frames;
+				framePacingTelemetry.totalFrameNanos += frameNanos;
+				framePacingTelemetry.gameNanos += gameAdvanceNanos;
+				framePacingTelemetry.maxFrameNanos = std::max(framePacingTelemetry.maxFrameNanos, frameNanos);
+			}
 		}
 
 		if ((show_fps_counter || fps_overlay_visible) && !(skip_mode & SKIP_SUPERSKIP) && frameNanos > 0) {
