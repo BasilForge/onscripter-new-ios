@@ -5293,7 +5293,11 @@ GPU_Target *SDLCALL GPU_InitRendererByID(GPU_RendererID renderer_request, Uint16
 		presentMode = SDL_GPU_PRESENTMODE_VSYNC;
 		SDL_SetGPUSwapchainParameters(rendererState.device, rendererState.window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, presentMode);
 	}
-	sendToLog(LogLevel::Info, "SDL3_GPU present mode: %s\n", presentModeName(presentMode));
+	// The device name says which GPU SDL picked when there is more than one.
+	const char *deviceName = SDL_GetStringProperty(SDL_GetGPUDeviceProperties(rendererState.device),
+	                                               SDL_PROP_GPU_DEVICE_NAME_STRING, "unknown");
+	sendToLog(LogLevel::Info, "SDL3_GPU present mode: %s debug=%d device=%s\n", presentModeName(presentMode),
+	          static_cast<int>(rendererState.debug_level), deviceName);
 
 	auto *target         = new GPU_Target{};
 	auto *context        = new GPU_Context{};
