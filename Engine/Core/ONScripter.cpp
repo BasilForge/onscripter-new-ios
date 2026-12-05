@@ -15,6 +15,7 @@
 #include "Engine/Graphics/Common.hpp"
 #include "Engine/Media/Controller.hpp"
 #include "Engine/Layers/Media.hpp"
+#include "Engine/Layers/Subtitle.hpp"
 #include "Resources/Support/Resources.hpp"
 #include "Resources/Support/Version.hpp"
 #include "Support/DiscordPresence.hpp"
@@ -1438,6 +1439,11 @@ void ONScripter::resetSub() {
 	// Kill all <del>humans</del> threads
 
 	if (initialised() && async.initialised()) {
+		// A lyrics layer's decoder is one of them: end its playback first, or the layer goes on
+		// playing with no decoder, and its next update() waits for one forever.
+		for (auto *layer = layer_info; layer; layer = layer->next)
+			if (auto *subtitles = dynamic_cast<SubtitleLayer *>(layer->handler.get()))
+				subtitles->stopPlayback();
 		async.endThreads();
 		async.startEventQueue();
 	}

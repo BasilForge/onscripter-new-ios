@@ -105,9 +105,9 @@ bool SubtitleLayer::update(bool /*old*/) {
 
 	SDL_LockMutex(frameQueueMutex);
 
-	//CHECKME: may it deadlock here on quit?
 	while (decoded_timestamp < decode_rate || decoded_timestamp - decode_rate < display_timestamp) {
-		if (frameQueue.size() == frameQueueMaxSize)
+		// A decoder that quit (the game killed its threads) sets should_finish: nothing to wait for.
+		if (frameQueue.size() == frameQueueMaxSize || should_finish.load(std::memory_order_acquire))
 			break;
 		SDL_UnlockMutex(frameQueueMutex);
 		// The decoder may be asleep ahead of where the display was, and the display has jumped past it.
