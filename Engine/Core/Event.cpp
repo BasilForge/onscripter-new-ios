@@ -1316,8 +1316,10 @@ void ONScripter::waitForPendingWork(uint64_t maximumNanos) {
 #else
 		const uint64_t until = deadline;
 #endif
-		if (mainThreadWork.waitUntil(observed, until))
+		if (mainThreadWork.waitUntil(observed, until)) {
+			idleWokeEarly = true;
 			break;
+		}
 	}
 	const uint64_t elapsed = WorkSchedule::now() - start;
 	idle_game_state_advance_nanos += elapsed;
@@ -1482,9 +1484,11 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 		}
 		if (resetFramePacing) {
 			accumulatedOvershootNanos = 0;
-			lastFlipTimeNanos         = thisCallTimeNanos;
+			// Woken early by input or finished work: this frame is due now, not a whole period after the wake.
+			lastFlipTimeNanos         = idleWokeEarly ? thisCallTimeNanos - nanosPerFrame : thisCallTimeNanos;
 			frameTailEstimateNanos    = 0;
 			resetFramePacing          = false;
+			idleWokeEarly             = false;
 		}
 		while (accumulatedOvershootNanos > timeThisFrame) {
 			// must skip this frame :(
@@ -1508,6 +1512,7 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 			constantRefresh();
 		}
 		handleSDLEvents();
+		const bool released = std::exchange(actionsReleasedByInput, false);
 		joyCtrl.handleUsbEvents();
 		mainThreadDowntimeProcessing(true); // we must unfortunately call it at least once (and don't care whether it did anything, ignore return value)
 
@@ -1552,6 +1557,9 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 		while (true) {
 			const auto observed = mainThreadWork.snapshot();
 			ticksNow = SDL_GetTicks();
+			// Input released the wait the script is blocked on: present this frame now and let the script run.
+			if (released && count == 0 && (scriptExecutionPermitted() || dlgCtrl.wantsControl()))
+				break;
 			// An image/sound waiter needs frame service, but must resume as soon
 			// as its worker finishes instead of sleeping out the remaining frame.
 			if (asyncComplete && asyncComplete())
@@ -2788,21 +2796,25 @@ bool ONScripter::mainThreadDowntimeProcessing(bool essentialProcessingOnly) {
 	return didSomething;
 }
 
-void ONScripter::handleRegisteredActions(uint64_t ns) {
+bool ONScripter::handleRegisteredActions(uint64_t ns, bool terminatedOnly) {
 	Lock lock(&ons.registeredCRActions);
+	bool removed{false};
 	auto action = registeredCRActions.begin();
 	while (action != registeredCRActions.end()) {
 		std::shared_ptr<ConstantRefreshAction> a = *action;
-		a->advance(ns);
+		if (!terminatedOnly)
+			a->advance(ns);
 		if (a->terminated || a->expired()) {
 			a->onExpired();
-			action = registeredCRActions.erase(action);
+			action  = registeredCRActions.erase(action);
+			removed = true;
 			continue;
-		} else {
+		} else if (!terminatedOnly) {
 			a->run();
 		}
 		++action;
 	}
+	return removed;
 }
 
 void ONScripter::advanceGameState(uint64_t ns) {
@@ -3299,6 +3311,11 @@ void ONScripter::runEventLoop() {
 		for (auto &f : postponedEventChanges) f();
 		postponedEventChanges.clear();
 		postponedEventChangeLabels.clear();
+
+		// A wait this event ended is released now, not at the next frame, so the script can go on in this frame.
+		// The lock above is held by this thread already; SDL mutexes are recursive.
+		if (handleRegisteredActions(0, true))
+			actionsReleasedByInput = true;
 
 		// Only return based on the final default handler
 		if (ret)

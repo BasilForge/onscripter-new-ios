@@ -727,7 +727,9 @@ protected:
 	void getChunkParams(uint32_t &chunk_size, double &max_value);
 	void loadLips(int channel = 0);
 
-	void handleRegisteredActions(uint64_t ns);
+	// Returns true when it removed an action. terminatedOnly removes the ones already done (terminated or expired)
+	// without advancing or running the rest: the event loop uses it so a click releases its wait in the same frame.
+	bool handleRegisteredActions(uint64_t ns, bool terminatedOnly = false);
 	bool mainThreadDowntimeProcessing(bool essentialProcessingOnly);
 	void advanceGameState(uint64_t ns);
 	void constantRefresh();
@@ -1682,6 +1684,10 @@ private:
 	bool presentPending{false};
 	uint64_t current_game_state_advance_nanos{0};
 	uint64_t idle_game_state_advance_nanos{0};
+	// Input released a registered wait while the event loop ran: the frame stops waiting so the script runs now.
+	bool actionsReleasedByInput{false};
+	// The idle wait ended on new work, not on its deadline: the next frame need not wait out a whole period.
+	bool idleWokeEarly{false};
 	uint64_t current_frame_nanos{1000000000 / DEFAULT_FPS};
 	// Telemetry: pixels the HUD clears and redraws, and pixels composited to the screen.
 	uint64_t hud_redraw_pixels{0};
