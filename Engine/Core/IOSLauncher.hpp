@@ -40,4 +40,8 @@ std::vector<std::filesystem::path> backupExclusions(const std::filesystem::path 
 // Marks path with kCFURLIsExcludedFromBackupKey. IOS builds only; false on failure.
 bool excludeFromBackup(const std::filesystem::path &path);
 
+// 60 while Low Power Mode is on or the phone runs hot (thermal state serious or worse),
+// when iOS holds a ProMotion display at 60 Hz itself; otherwise 0, no cap. 0 off IOS.
+int displayRateCapHz();
+
 } // namespace IOSLauncher

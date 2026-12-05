@@ -29,8 +29,8 @@
 #endif
 
 #ifdef IOS
+#include "Engine/Core/IOSLauncher.hpp"
 #include "Engine/Core/TouchGestures.hpp"
-#include "Support/Apple/UIKitWrapper.hpp"
 #include <optional>
 #include <vector>
 #endif
@@ -836,7 +836,7 @@ float ONScripter::effectiveRefreshRate() const {
 #elif defined(IOS)
 		// Low Power Mode or a hot phone holds the display at 60 Hz; waitEvent's
 		// once-a-second probe picks the change up and drops it when it clears.
-		const int cap = iosDisplayRateCapHz();
+		const int cap = IOSLauncher::displayRateCapHz();
 		return cap > 0 ? std::min(detected_fps, static_cast<float>(cap)) : detected_fps;
 #else
 		return detected_fps;

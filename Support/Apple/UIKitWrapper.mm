@@ -40,13 +40,6 @@ bool openURL(const char *url) {
 	return success == YES;
 }
 
-int iosDisplayRateCapHz() {
-	NSProcessInfo *info = NSProcessInfo.processInfo;
-	if (info.lowPowerModeEnabled || info.thermalState >= NSProcessInfoThermalStateSerious)
-		return 60;
-	return 0;
-}
-
 static const NSDictionary *keyMap =
 @{
 	@"`": [NSNumber numberWithInt:SDL_SCANCODE_NONUSHASH],

@@ -15,6 +15,8 @@
 
 #ifdef IOS
 #include <CoreFoundation/CoreFoundation.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -113,9 +115,27 @@ bool excludeFromBackup(const fs::path &path) {
 	CFRelease(url);
 	return excluded;
 }
+
+int displayRateCapHz() {
+	// NSProcessInfo through the Objective-C runtime: this build compiles no Objective-C.
+	// Fetched once: the shared instance never changes, and the engine never drains the
+	// autorelease pool the getter may leave it in.
+	static const id info = reinterpret_cast<id (*)(id, SEL)>(objc_msgSend)(
+	    reinterpret_cast<id>(objc_getClass("NSProcessInfo")), sel_registerName("processInfo"));
+	if (!info)
+		return 0;
+	const BOOL lowPower = reinterpret_cast<BOOL (*)(id, SEL)>(objc_msgSend)(info, sel_registerName("isLowPowerModeEnabled"));
+	// NSProcessInfoThermalState is an NSInteger; 2 is NSProcessInfoThermalStateSerious.
+	const long thermal = reinterpret_cast<long (*)(id, SEL)>(objc_msgSend)(info, sel_registerName("thermalState"));
+	return lowPower || thermal >= 2 ? 60 : 0;
+}
 #else
 bool excludeFromBackup(const fs::path &) {
 	return false;
+}
+
+int displayRateCapHz() {
+	return 0;
 }
 #endif
 
