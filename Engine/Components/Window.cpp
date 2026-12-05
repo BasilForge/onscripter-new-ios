@@ -138,6 +138,15 @@ void WindowController::translateRendering(float &x, float &y, RenderRect *&clip)
 	}
 }
 
+void WindowController::translateScriptRect(RenderRect &rect) {
+	if (fullscreen_mode) {
+		rect.x += fullscript_offset_x;
+		rect.y += fullscript_offset_y;
+		if (fullscreen_reduce_clip)
+			doClipping(&rect, &fullscreen_reduced_clip);
+	}
+}
+
 void WindowController::translateWindowToScriptCoords(int &x, int &y) {
 	x = static_cast<int>(x * (script_width / static_cast<float>(screen_width)));
 	y = static_cast<int>(y * (script_height / static_cast<float>(screen_height)));
@@ -405,6 +414,7 @@ bool WindowController::changeMode(bool perform, bool correct, int mode) {
 	if (perform && mode >= 0 && static_cast<int>(fullscreen_mode) != mode) {
 		// Make sure all the blits are done and the screen is empty, before we continue
 		gpu.clearWholeTarget(ons.screen_target);
+		ons.fullCompositeRequired = true;
 		GPU_Flip(ons.screen_target);
 		GPU_FlushBlitBuffer();
 
@@ -492,6 +502,7 @@ bool WindowController::changeMode(bool perform, bool correct, int mode) {
 		fullscreen_needs_fix = false;
 		// mode change requires us to redraw the screen, when we are done
 		gpu.clearWholeTarget(ons.screen_target);
+		ons.fullCompositeRequired = true;
 #ifdef WIN32
 		// Looks like old "don't respond to first Flip" bug is back
 		GPU_Flip(ons.screen_target);

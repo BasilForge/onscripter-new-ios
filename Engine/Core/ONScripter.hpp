@@ -720,6 +720,7 @@ protected:
 	void toggleFpsOverlay();
 	void updateFpsCounter(double averageFrameMs, double lastFrameMs);
 	void drawFpsOverlay();
+	RenderRect fpsOverlayRect();
 	void reopenAudioOnMismatch(const SDL_AudioSpec &match);
 	void openAudio(const SDL_AudioSpec &spec);
 	double readChunk(int channel, uint32_t no);
@@ -922,6 +923,9 @@ public:
 	RenderImage *cursor_gpu{nullptr};
 
 	RenderTarget *screen_target{nullptr};
+	// screen_target keeps the last composed frame between flips. Set this when something else changed
+	// or cleared it, so the next composite redraws all of it.
+	bool fullCompositeRequired{true};
 
 private:
 	SDL_Cursor *cursor{nullptr};
@@ -1618,6 +1622,10 @@ public:
 
 private:
 	void combineWithCamera(RenderImage *scene, RenderImage *hud, RenderTarget *dst, RenderRect &scene_rect, RenderRect &hud_rect, int refresh_mode);
+	RenderRect changedScreenArea(const RenderRect &scene_rect, const RenderRect &hud_rect);
+	void replaceScreenWith(RenderImage *image);
+	// The camera position screen_target was last composed at.
+	float2 composedCameraPos{0, 0};
 	struct RetainedRainLayer {
 		AnimationInfo *sprite{nullptr};
 		int zOrder{-1};
@@ -1670,6 +1678,8 @@ private:
 	bool pre_screen_render{false};
 	int constant_refresh_mode{REFRESH_NONE_MODE};
 	bool screenChanged{false};
+	// The last flip failed; screen_target still holds that frame, so the next loop presents it.
+	bool presentPending{false};
 	uint64_t current_game_state_advance_nanos{0};
 	uint64_t idle_game_state_advance_nanos{0};
 	uint64_t current_frame_nanos{1000000000 / DEFAULT_FPS};

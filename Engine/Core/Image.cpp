@@ -804,8 +804,10 @@ int ONScripter::getAIno(AnimationInfo *info, bool &lsp2) {
 }
 
 void ONScripter::fillCanvas(bool after, bool before) {
-	if (after || before)
+	if (after || before) {
 		markRetainedRainSceneStaticDirty("canvas");
+		fullCompositeRequired = true;
+	}
 	if (after) {
 		dirty_rect_scene.fill(window.canvas_width, window.canvas_height);
 		dirty_rect_hud.fill(window.canvas_width, window.canvas_height);

@@ -1823,7 +1823,7 @@ void ONScripter::flushDirect(RenderRect &scene_rect, RenderRect &hud_rect, int r
 			if (pre_screen_render) {
 				if (needs_screenshot)
 					createScreenshot(pre_screen_gpu, nullptr);
-				gpu.copyGPUImage(pre_screen_gpu, nullptr, nullptr, screen_target);
+				replaceScreenWith(pre_screen_gpu);
 			} else {
 				combineWithCamera(accumulation_gpu, hud_gpu, screen_target, scene_rect, hud_rect, refresh_mode);
 			}
@@ -1833,7 +1833,7 @@ void ONScripter::flushDirect(RenderRect &scene_rect, RenderRect &hud_rect, int r
 			gpu.copyGPUImage(pre_screen_gpu, nullptr, nullptr, onion_alpha_gpu->target);
 			if (needs_screenshot)
 				createScreenshot(onion_alpha_gpu, nullptr);
-			gpu.copyGPUImage(onion_alpha_gpu, nullptr, nullptr, screen_target);
+			replaceScreenWith(onion_alpha_gpu);
 		} else if (onionAlphaCooldown && onion_alpha_gpu) {
 			GPU_SetRGBA(pre_screen_gpu, 255 - onionAlphaCooldown, 255 - onionAlphaCooldown, 255 - onionAlphaCooldown, 255 - onionAlphaCooldown);
 			auto scalef = onionAlphaScale / 1000.0;
@@ -1841,7 +1841,7 @@ void ONScripter::flushDirect(RenderRect &scene_rect, RenderRect &hud_rect, int r
 			GPU_SetRGBA(pre_screen_gpu, 255, 255, 255, 255);
 			if (needs_screenshot)
 				createScreenshot(onion_alpha_gpu, nullptr);
-			gpu.copyGPUImage(onion_alpha_gpu, nullptr, nullptr, screen_target);
+			replaceScreenWith(onion_alpha_gpu);
 			onionAlphaCooldown *= (255.0 - onionAlphaCooldown) / 255.0;
 			if (onionAlphaCooldown <= 10) {
 				onionAlphaCooldown = 0;
@@ -1914,7 +1914,8 @@ void ONScripter::stepSaveLoadOverlay(bool force) {
 	GPU_FlushBlitBuffer();
 	GPU_Flip(screen_target);
 	gpu.clearWholeTarget(screen_target);
-	screenChanged = false;
+	fullCompositeRequired = true; // its layers were cleared for the overlay
+	screenChanged = presentPending = false;
 
 #ifndef DROID
 	SDL_PollEvent(nullptr);
@@ -1978,14 +1979,57 @@ void ONScripter::combineWithCamera(RenderImage *scene, RenderImage *hud, RenderT
 	RenderRect combined_camera = camera.center_pos;
 	combined_camera.x -= camera.pos.x;
 	combined_camera.y -= camera.pos.y;
+
+	// screen_target keeps the last frame, so only what changed is copied onto it again.
+	RenderRect area{0, 0, combined_camera.w, combined_camera.h};
+	RenderRect *clip = nullptr;
+	if (dst == screen_target) {
+		if (fullCompositeRequired || cursor_gpu || camera.pos.x != composedCameraPos.x || camera.pos.y != composedCameraPos.y) {
+			gpu.clearWholeTarget(screen_target);
+			fullCompositeRequired = false;
+			composedCameraPos     = camera.pos;
+		} else {
+			area = changedScreenArea(scene_rect, hud_rect);
+			clip = &area;
+		}
+	}
+
 	GPU_SetBlending(scene, false); // in breakup transition, the (broken-up) scene may have holes! make sure we blank those areas in dst too
-	gpu.copyGPUImage(scene, &combined_camera, nullptr, dst);
+	gpu.copyGPUImage(scene, &combined_camera, clip, dst);
 	GPU_SetBlending(scene, true);
-	gpu.copyGPUImage(hud, &camera.center_pos, nullptr, dst);
-	composite_pixels += static_cast<uint64_t>(combined_camera.w * combined_camera.h); // the HUD copy covers the same size
+	gpu.copyGPUImage(hud, &camera.center_pos, clip, dst);
+	composite_pixels += static_cast<uint64_t>(area.w * area.h); // the HUD copy covers the same area
 
 	if (needs_screenshot)
 		createScreenshot(scene, &combined_camera, hud, &camera.center_pos);
+}
+
+// What scene_rect and hud_rect (script coordinates) changed on screen_target, in its coordinates. The scene
+// shows through the camera offset, 2 px cover fractional edges and filtering, and the frame counter is
+// composed again under itself while it is up or being taken down.
+RenderRect ONScripter::changedScreenArea(const RenderRect &scene_rect, const RenderRect &hud_rect) {
+	DirtyRect changed;
+	changed.setDimension({window.script_width, window.script_height}, RenderRect{});
+	changed.clear();
+	auto add = [&changed](const RenderRect &r, float dx, float dy) {
+		if (r.w > 0 && r.h > 0)
+			changed.add({r.x + dx - 2, r.y + dy - 2, r.w + 4, r.h + 4});
+	};
+	add(scene_rect, camera.pos.x, camera.pos.y);
+	add(hud_rect, 0, 0);
+	if (fps_overlay_visible || fps_overlay_refresh_required)
+		add(fpsOverlayRect(), 0, 0);
+	RenderRect area = changed.bounding_box;
+	window.translateScriptRect(area);
+	return area;
+}
+
+// A whole frame from another image. It goes over a cleared target, as it did when every flip cleared
+// screen_target, and the next composite redraws everything.
+void ONScripter::replaceScreenWith(RenderImage *image) {
+	gpu.clearWholeTarget(screen_target);
+	gpu.copyGPUImage(image, nullptr, nullptr, screen_target);
+	fullCompositeRequired = true;
 }
 
 void ONScripter::mouseOverCheck(int x, int y, bool forced) {

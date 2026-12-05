@@ -100,6 +100,8 @@ public:
 	void setIcon(SDL_Surface *icon = nullptr);
 
 	void translateRendering(float &x, float &y, RenderRect *&clip);
+	// Moves a script-coordinate rect onto screen_target for use as a clip (translateRendering leaves those as they are).
+	void translateScriptRect(RenderRect &rect);
 	void translateWindowToScriptCoords(int &x, int &y);
 	void translateScriptToWindowCoords(int &x, int &y);
 	SDL_Window *sdlWindow() const {

@@ -68,6 +68,9 @@ const uint32_t BACKGROUND_IDLE_MS{50};
 const uint64_t NANOS_PER_MILLISECOND{1000000ULL};
 const uint64_t STALE_FRAME_BASELINE_NS{250ULL * NANOS_PER_MILLISECOND};
 const uint64_t FPS_DISPLAY_UPDATE_INTERVAL_NS{250ULL * NANOS_PER_MILLISECOND};
+// Where the frame counter sits, in script coordinates.
+const float FPS_OVERLAY_X{16.0f};
+const float FPS_OVERLAY_Y{16.0f};
 const uint64_t MAX_FRAME_TAIL_COMPENSATION_NS{2ULL * NANOS_PER_MILLISECOND};
 #if !defined(ONS_USE_SDL3)
 const float TOUCH_ACTION_THRESHOLD_X = 0.1;
@@ -1076,6 +1079,13 @@ void ONScripter::printFramePacingTelemetry() const {
 	            static_cast<unsigned long long>(framePacingTelemetry.superskipFrames));
 }
 
+// Where the counter is on screen, in script coordinates (empty until it has been drawn once).
+RenderRect ONScripter::fpsOverlayRect() {
+	if (!fps_overlay_gpu)
+		return {};
+	return {FPS_OVERLAY_X, FPS_OVERLAY_Y, static_cast<float>(fps_overlay_gpu->w), static_cast<float>(fps_overlay_gpu->h)};
+}
+
 /**
  * Draws the counter into its own cached texture and blits that to the screen.
  *
@@ -1113,8 +1123,6 @@ void ONScripter::drawFpsOverlay() {
 	const uint16_t sectionY = static_cast<uint16_t>(bodyY + PERF_BODY_LINES * bodyStep + sectionGap);
 	const uint16_t overlayHeight =
 	    detailed ? static_cast<uint16_t>(sectionY + sectionSize + 10) : 44;
-	constexpr float overlayX = 16.0f;
-	constexpr float overlayY = 16.0f;
 
 	if (fps_overlay_text.empty())
 		fps_overlay_text = "FPS --.-";
@@ -1247,7 +1255,7 @@ void ONScripter::drawFpsOverlay() {
 		fps_overlay_dirty = false;
 	}
 
-	gpu.copyGPUImage(fps_overlay_gpu, nullptr, nullptr, screen_target, overlayX, overlayY);
+	gpu.copyGPUImage(fps_overlay_gpu, nullptr, nullptr, screen_target, FPS_OVERLAY_X, FPS_OVERLAY_Y);
 	screenChanged = true;
 }
 
@@ -1258,7 +1266,7 @@ uint64_t ONScripter::nextUpdateNanos() {
 	    camera.isMoving() || camera.has_moved || warpAmplitude != 0 ||
 	    onionAlphaFactor != 0 || onionAlphaCooldown != 0 || dlgCtrl.hasRenderingWork() ||
 	    !before_dirty_rect_scene.isEmpty() || !before_dirty_rect_hud.isEmpty() ||
-	    constant_refresh_mode != REFRESH_NONE_MODE || screenChanged ||
+	    constant_refresh_mode != REFRESH_NONE_MODE || screenChanged || (presentPending && should_flip) ||
 	    (skip_mode & (SKIP_NORMAL | SKIP_TO_WAIT | SKIP_SUPERSKIP)) || keyState.ctrl ||
 	    fps_overlay_refresh_required || joyCtrl.needsPolling())
 		return 0;
@@ -1516,8 +1524,10 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 
 		if (allow_rendering && !save_load_overlay_active && !(skip_mode & SKIP_SUPERSKIP) && !deferredLoadingEnabled) {
 			if ((fps_overlay_visible || fps_overlay_refresh_required) && !screenChanged) {
-				RenderRect fullRect = full_script_clip;
-				flushDirect(fullRect, fullRect, refreshMode() | CONSTANT_REFRESH_MODE | REFRESH_BEFORESCENE_MODE);
+				// Nothing was composed this frame: compose the counter's rect again under it (or without it).
+				RenderRect overlayRect = fpsOverlayRect();
+				if (overlayRect.w > 0)
+					flushDirect(overlayRect, overlayRect, refreshMode() | CONSTANT_REFRESH_MODE | REFRESH_BEFORESCENE_MODE);
 			}
 
 			if (cursor_gpu) {
@@ -1587,6 +1597,7 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 			allow_rendering = true;
 			markRetainedRainSceneStaticDirty();
 			before_dirty_rect_scene.fill(window.canvas_width, window.canvas_height);
+			fullCompositeRequired = true;
 			screenChanged = true;
 		}
 #endif
@@ -1594,13 +1605,14 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 		if (allow_rendering && !save_load_overlay_active && !(skip_mode & SKIP_SUPERSKIP) && !deferredLoadingEnabled) {
 			if (cursor)
 				SDL_SetCursor(nullptr);
-			if (screenChanged && !window.getFullscreenFix() && should_flip) {
-				if (GPU_Flip(screen_target))
-					++framePacingTelemetry.presentedFrames;
-				else
+			if ((screenChanged || presentPending) && !window.getFullscreenFix() && should_flip) {
+				// screen_target is kept either way: the next composite starts from this frame.
+				presentPending = !GPU_Flip(screen_target);
+				if (presentPending)
 					++framePacingTelemetry.droppedFlips;
+				else
+					++framePacingTelemetry.presentedFrames;
 				screenChanged = false;
-				gpu.clearWholeTarget(screen_target);
 				fps_overlay_refresh_required = false;
 			} else {
 				// We didn't update, assume screenChanged to be false
@@ -3164,6 +3176,7 @@ void ONScripter::runEventLoop() {
 						allow_rendering = true;
 						markRetainedRainSceneStaticDirty();
 						before_dirty_rect_scene.fill(window.canvas_width, window.canvas_height);
+						fullCompositeRequired = true;
 						sendToLog(LogLevel::Info, "Left background\n");
 						break;
 					case SDL_APP_LOWMEMORY:
@@ -3186,6 +3199,7 @@ void ONScripter::runEventLoop() {
 #else
 					case SDL_WINDOWEVENT:
 #endif
+						fullCompositeRequired = true;
 #if defined(DROID)
 						// Android changes the surface under a live activity, so
 						// this is the only notice the engine gets that its

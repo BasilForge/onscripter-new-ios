@@ -2972,6 +2972,7 @@ int ONScripter::drawtextCommand() {
 		y += camera.center_pos.y;
 	}
 	gpu.copyGPUImage(text_gpu, nullptr, nullptr, hud_gpu->target, x, y);
+	fullCompositeRequired = true; // the HUD changed outside its dirty rect
 
 	return RET_CONTINUE;
 }
@@ -3801,6 +3802,7 @@ int ONScripter::bltCommand() {
 	//SDL_Rect dst_rect {(short)dx,(short)dy,(uint16_t)dw,(uint16_t)dh};
 
 	gpu.copyGPUImage(btndef_info.gpu_image, &src_rect, nullptr, screen_target);
+	fullCompositeRequired = true; // drawn straight onto the screen, outside any composite
 	dirty_rect_scene.clear();
 	dirty_rect_hud.clear();
 	/*} else {

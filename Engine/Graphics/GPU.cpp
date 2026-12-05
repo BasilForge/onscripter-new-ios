@@ -197,8 +197,10 @@ void GPUController::setVirtualResolution(unsigned int width, unsigned int height
 	unsigned int current_width  = context->w;
 	unsigned int current_height = context->h;
 
-	if (current_width != width || current_height != height)
+	if (current_width != width || current_height != height) {
 		GPU_SetVirtualResolution(ons.screen_target, width, height);
+		ons.fullCompositeRequired = true; // the screen's backing was resized
+	}
 }
 
 void GPUController::pushBlendMode(BlendModeId mode) {
