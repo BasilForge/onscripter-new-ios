@@ -512,7 +512,7 @@ void ONScripter::advanceAnimationInfoClocks(uint64_t ns, AnimationInfo *ai, int 
 	// ***************** Is this broken now that we allowed camera clock updates for old_ais?? ***********************
 	if (ai->camera.isMoving() && type >= 0) {
 		dirtySpriteRect(i, type == 1);
-		ai->camera.update(static_cast<unsigned int>(ns / 1000000));
+		ai->camera.update(ns);
 		dirtySpriteRect(i, type == 1);
 	}
 

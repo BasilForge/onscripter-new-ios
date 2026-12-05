@@ -2778,7 +2778,7 @@ void ONScripter::advanceGameState(uint64_t ns) {
 	serviceDiscordPresence();
 
 	handleRegisteredActions(ns);
-	camera.update(static_cast<unsigned int>(ns / 1000000));
+	camera.update(ns);
 
 	// update animation clocks
 	advanceAIclocks(ns);
