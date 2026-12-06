@@ -47,7 +47,11 @@ public:
 	// Snapshot BEFORE checking the work predicate. A completion between that
 	// check and this wait then cannot be lost. Notifications are coalesced.
 	// One consumer waits; any number of producers may notify it.
-	bool waitUntil(uint64_t observed, uint64_t deadline);
+	// wakeOnInput, where inputWakes(): a message in the waiting thread's queue
+	// also ends the wait, with false, so the caller can pump it.
+	bool waitUntil(uint64_t observed, uint64_t deadline, bool wakeOnInput = false);
+	// Whether waitUntil can wake on input: Windows, with its wake event and timer.
+	bool inputWakes() const;
 
 private:
 	std::mutex mutex;

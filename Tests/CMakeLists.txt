@@ -85,6 +85,12 @@ add_ons_test(touch_gestures_tests
 	"${ONS_SOURCE_ROOT}/Engine/Core/TouchGestures.cpp"
 )
 add_ons_test(input_policy_tests InputPolicyTests.cpp)
+find_package(Threads REQUIRED)
+add_ons_test(work_scheduler_tests
+	WorkSchedulerTests.cpp
+	"${ONS_SOURCE_ROOT}/Support/WorkScheduler.cpp"
+)
+target_link_libraries(work_scheduler_tests PRIVATE Threads::Threads)
 
 if(ONS_BUILD_FUZZERS)
 	if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")

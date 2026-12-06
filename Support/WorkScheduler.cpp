@@ -44,7 +44,7 @@ void WorkSignal::notify() {
 	condition.notify_one();
 }
 
-bool WorkSignal::waitUntil(uint64_t observed, uint64_t deadline) {
+bool WorkSignal::waitUntil(uint64_t observed, uint64_t deadline, [[maybe_unused]] bool wakeOnInput) {
 	std::unique_lock<std::mutex> lock(mutex);
 	if (generation != observed)
 		return true;
@@ -59,7 +59,8 @@ bool WorkSignal::waitUntil(uint64_t observed, uint64_t deadline) {
 		if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
 			const HANDLE handles[]{wakeEvent, timer};
 			lock.unlock();
-			const DWORD result = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+			const DWORD result = wakeOnInput ? MsgWaitForMultipleObjectsEx(2, handles, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) :
+			                                   WaitForMultipleObjects(2, handles, FALSE, INFINITE);
 			lock.lock();
 			if (result != WAIT_FAILED)
 				return generation != observed;
@@ -69,4 +70,12 @@ bool WorkSignal::waitUntil(uint64_t observed, uint64_t deadline) {
 	const auto end = std::chrono::steady_clock::time_point(
 	    std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::nanoseconds(deadline)));
 	return condition.wait_until(lock, end, [&] { return generation != observed; });
+}
+
+bool WorkSignal::inputWakes() const {
+#ifdef _WIN32
+	return timer && wakeEvent;
+#else
+	return false;
+#endif
 }

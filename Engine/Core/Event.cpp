@@ -1350,15 +1350,19 @@ void ONScripter::waitForPendingWork(uint64_t maximumNanos) {
 	const uint64_t start = WorkSchedule::now();
 	const uint64_t deadline = start + std::min(next - current_frame_nanos, maximumNanos);
 	while (WorkSchedule::now() < deadline) {
+		uint64_t until   = deadline;
+		bool wakeOnInput = false;
 #ifndef DROID
 		// Native window messages must still be pumped on the video thread.
 		// Only this cheap input service runs here; scene work stays asleep.
 		pumpEvents();
-		const uint64_t until = std::min(deadline, WorkSchedule::now() + EVENT_QUEUE_IDLE_WAIT_MS * NANOS_PER_MILLISECOND);
-#else
-		const uint64_t until = deadline;
+		// Where a message also ends the wait (Windows) it runs to the deadline, and the next pass
+		// pumps what ended it. A gamepad is read only by the pump, so with one connected the 8 ms slices stay.
+		wakeOnInput = mainThreadWork.inputWakes() && !SDL_HasJoystick();
+		if (!wakeOnInput)
+			until = std::min(deadline, WorkSchedule::now() + EVENT_QUEUE_IDLE_WAIT_MS * NANOS_PER_MILLISECOND);
 #endif
-		if (mainThreadWork.waitUntil(observed, until)) {
+		if (mainThreadWork.waitUntil(observed, until, wakeOnInput)) {
 			idleWokeEarly = true;
 			break;
 		}
