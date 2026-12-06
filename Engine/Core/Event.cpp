@@ -1357,9 +1357,10 @@ void ONScripter::waitForPendingWork(uint64_t maximumNanos) {
 		// Only this cheap input service runs here; scene work stays asleep.
 		pumpEvents();
 		// Where a message also ends the wait (Windows) it runs to the deadline, and the next pass
-		// pumps what ended it. A gamepad is read only by the pump, so with one connected the 8 ms slices stay.
-		wakeOnInput = mainThreadWork.inputWakes() && !SDL_HasJoystick();
-		if (!wakeOnInput)
+		// pumps what ended it. A gamepad is read only by the pump, so with one connected the wait
+		// still ends every 8 ms, while keys and the mouse keep waking it at once.
+		wakeOnInput = mainThreadWork.inputWakes();
+		if (!wakeOnInput || SDL_HasJoystick())
 			until = std::min(deadline, WorkSchedule::now() + EVENT_QUEUE_IDLE_WAIT_MS * NANOS_PER_MILLISECOND);
 #endif
 		if (mainThreadWork.waitUntil(observed, until, wakeOnInput)) {
