@@ -564,10 +564,17 @@ void ONScripter::initSDL() {
 
 	mainThreadId = SDL_GetThreadID(nullptr);
 
-#if defined(DROID) || defined(IOS)
-	// Stop presenting the moment Android takes the surface away, and start
-	// again once it is back. iOS sends the same events and needs the same: a
-	// suspended app must not keep drawing.
+#if defined(WIN32) || defined(MACOSX) || defined(IOS) || defined(DROID)
+	// SDL calls this watch for every event it adds, on whichever thread adds it,
+	// just before the event enters the queue.
+	//
+	// On Windows, macOS and iOS it wakes the event worker, which sleeps until there
+	// is an event to take (nextEvent in fetchEventsToQueue). Linux has no watch: its
+	// worker waits in SDL_WaitEventTimeout, as before.
+	//
+	// On DROID and IOS it also stops presenting the moment Android takes the
+	// surface away, and starts again once it is back. iOS sends the same events
+	// and needs the same: a suspended app must not keep drawing.
 	//
 	// SDL queues the background event and then blocks the pumping thread, so an
 	// app that waits to dequeue it never reacts in time -- SDL's own comment
@@ -576,9 +583,14 @@ void ONScripter::initSDL() {
 	// whose ANativeWindow has already been released, faulting inside libvulkan.
 	//
 	// This has to be registered after SDL_Init: the event subsystem does not
-	// exist before it, and a watch added earlier is dropped.
+	// exist before it, and a watch added earlier is dropped. async.init() starts
+	// the event worker after this.
 	bool watchAdded = SDL_AddEventWatch(
 	    [](void *, SDL_Event *event) -> bool {
+#if defined(WIN32) || defined(MACOSX) || defined(IOS)
+		    eventWorkerWork.notify();
+#endif
+#if defined(DROID) || defined(IOS)
 		    switch (event->type) {
 			    case SDL_APP_WILLENTERBACKGROUND:
 				    sendToLog(LogLevel::Info, "lifecycle watch: will enter background\n");
@@ -620,10 +632,24 @@ void ONScripter::initSDL() {
 				    break;
 		    }
 		    mainThreadWork.notify();
+#else
+		    (void)event;
+#endif
 		    return true;
 	    },
 	    nullptr);
+	// ios-smoke.sh expects this line.
 	sendToLog(LogLevel::Info, "lifecycle watch registered: %d\n", watchAdded ? 1 : 0);
+#endif
+
+#if defined(WIN32) || defined(MACOSX) || defined(IOS)
+	// SDL hands the strings these events carry to the thread that takes them, and
+	// frees them only when that thread pumps. The event worker takes every event
+	// and never pumps, and the engine reads none of these.
+	for (const SDL_EventType type : {SDL_EVENT_TEXT_INPUT, SDL_EVENT_TEXT_EDITING, SDL_EVENT_TEXT_EDITING_CANDIDATES,
+	                                 SDL_EVENT_CLIPBOARD_UPDATE, SDL_EVENT_DROP_FILE, SDL_EVENT_DROP_TEXT,
+	                                 SDL_EVENT_DROP_BEGIN, SDL_EVENT_DROP_COMPLETE, SDL_EVENT_DROP_POSITION})
+		SDL_SetEventEnabled(type, false);
 #endif
 
 #if defined(IOS) && defined(USE_OBJC)
@@ -1929,7 +1955,7 @@ void ONScripter::stepSaveLoadOverlay(bool force) {
 	screenChanged = presentPending = false;
 
 #ifndef DROID
-	SDL_PollEvent(nullptr);
+	pumpEvents();
 #endif
 }
 

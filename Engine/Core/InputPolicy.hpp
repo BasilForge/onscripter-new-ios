@@ -3,12 +3,14 @@
  *  onscripter-new
  *
  *  Decisions about raw input that do not need SDL, so the tests run on every host.
- *  Event.cpp applies them to keyboard, gamepad and joystick events.
+ *  Event.cpp applies them to keyboard, gamepad, joystick and finger events.
  *
  *  Consult LICENSE file for licensing terms and copyright holders.
  */
 
 #pragma once
+
+#include <cstdint>
 
 namespace InputPolicy {
 
@@ -23,6 +25,13 @@ constexpr ConfirmKey confirmKey(bool actsOnPress, bool down, bool repeat, bool b
 	if (!actsOnPress || btndownFlag)
 		return ConfirmKey::Pass;
 	return down && !repeat ? ConfirmKey::ActNow : ConfirmKey::Swallow;
+}
+
+// Milliseconds until a finger event held since heldMs is due, by SDL's millisecond ticks: due once it is
+// strictly older than spanMs (fetchEventsToQueue then passes it on). 0 once due. The difference wraps with the ticks.
+constexpr uint32_t fingerFlushInMs(uint32_t heldMs, uint32_t nowMs, uint32_t spanMs) {
+	const int32_t dueIn = static_cast<int32_t>(heldMs + spanMs + 1 - nowMs);
+	return dueIn > 0 ? static_cast<uint32_t>(dueIn) : 0;
 }
 
 } // namespace InputPolicy

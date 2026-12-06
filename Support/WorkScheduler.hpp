@@ -60,3 +60,5 @@ private:
 };
 
 extern WorkSignal mainThreadWork;
+// Wakes the event worker (ONScripter::fetchEventsToQueue) when SDL adds an event.
+extern WorkSignal eventWorkerWork;

@@ -53,6 +53,8 @@
 const uint32_t MAX_TOUCH_TAP_TIMESPAN{80};
 const uint32_t MAX_TOUCH_SWIPE_TIMESPAN{300};
 const int EVENT_QUEUE_IDLE_WAIT_MS{8};
+// The event worker's sleep with nothing pending: a safety net only, wakes end it sooner.
+const int EVENT_QUEUE_LONG_WAIT_MS{250};
 const float MIN_AUTO_FPS{30.0f};
 const float MAX_AUTO_FPS{360.0f};
 #if defined(DROID)
@@ -411,6 +413,7 @@ extern "C" void musicFinishCallback() {
 	event.type      = SDL_USEREVENT;
 	event.user.code = ONS_MUSIC_EVENT;
 	SDL_PushEvent(&event);
+	eventWorkerWork.notify(); // SDL's watch woke the event worker before the add; this wake comes after it
 }
 
 void seqmusicCallback(int /*sig*/) {
@@ -431,6 +434,7 @@ extern "C" void waveCallback(int channel) {
 	event.type      = ONS_CHUNK_EVENT;
 	event.user.code = channel;
 	SDL_PushEvent(&event);
+	eventWorkerWork.notify(); // after the add, as in musicFinishCallback
 }
 
 #if defined(IOS)
@@ -452,7 +456,8 @@ static Uint32 iosGestureTimerFired(void * /*userdata*/, SDL_TimerID /*timerID*/,
 	event.type      = SDL_USEREVENT;
 	event.user.code = ONS_GESTURE_TICK_EVENT;
 	SDL_PushEvent(&event);
-	return 0; // one shot: rescheduled after every tick
+	eventWorkerWork.notify(); // after the add, as in musicFinishCallback
+	return 0;                 // one shot: rescheduled after every tick
 }
 
 static void iosPushKey(SDL_WindowID windowID, SDL_Scancode scancode, SDL_Keycode key, SDL_Keymod mod, bool down) {
@@ -722,8 +727,9 @@ void ONScripter::fetchEventsToQueue() {
 				//sendToLog(LogLevel::Error, "Pushing finger event %s force %d at %d by %d, current %d\n",
 				//			fingerEvent.type == SDL_FINGERUP ? "up" : "down", force,
 				//			fingerEvent.common.timestamp, lastTimeStamp, SDL_GetTicks());
-				if (force || onsEventTimestampMs(fingerEvent) + MAX_TOUCH_TAP_TIMESPAN <
-				                 (lastTimeStamp == 0 ? (lastTimeStamp = static_cast<uint32_t>(SDL_GetTicks())) : lastTimeStamp)) {
+				if (force || InputPolicy::fingerFlushInMs(onsEventTimestampMs(fingerEvent),
+				                                          lastTimeStamp == 0 ? (lastTimeStamp = static_cast<uint32_t>(SDL_GetTicks())) : lastTimeStamp,
+				                                          MAX_TOUCH_TAP_TIMESPAN) == 0) {
 					pushEvent(fingerEvent);
 					fingerEventActive[i] = false;
 				}
@@ -735,22 +741,51 @@ void ONScripter::fetchEventsToQueue() {
 	SDL_Event tmp_event{};
 
 	// Take the next event, parking this thread when there is nothing to take.
-	//
-	// SDL_WaitEventTimeout is the natural way to write that and is what every
-	// other platform gets, but on Android it does not block -- it polls. The
-	// thread reported sixteen voluntary context switches in five seconds, none
-	// of them a wait, while burning a full core with the game sitting still on
-	// the title screen. Polling and sleeping by hand costs the same 8ms of
-	// latency and actually yields the CPU.
+	// False when it gave up waiting: the caller then flushes held fingers and
+	// asyncLoop checks for shutdown.
+#if defined(WIN32) || defined(MACOSX) || defined(IOS)
+	auto nextEvent = [this](SDL_Event *e) -> bool {
+		// Only the main thread pumps (pumpEvents): SDL_PumpEvents, SDL_PollEvent and
+		// SDL_WaitEvent* are main-thread work. The watch in initSDL wakes this thread
+		// for every event SDL adds, from any thread, but before the add: a look right
+		// after a wake can still find the queue empty. So after new wakes, look again
+		// within 1 ms, then 8 ms, before the long sleep. pumpEvents and the engine's
+		// own pushes (musicFinishCallback and the like) also wake it after their adds.
+		static uint64_t emptyAt{WorkSchedule::Never}; // wake count at the last empty look
+		static int emptyLooks{0};                     // empty looks in a row since it changed
+		for (;;) {
+			const uint64_t observed = eventWorkerWork.snapshot();
+			if (async.threadShutdownRequested) // endThreads notifies after setting it
+				return false;
+			// Below 0 once SDL's event queue has shut down: that waits like an empty queue.
+			if (SDL_PeepEvents(e, 1, SDL_GETEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT) > 0)
+				return true;
+			if (observed != emptyAt) {
+				emptyAt    = observed;
+				emptyLooks = 0;
+			}
+			uint64_t wait = emptyLooks == 0 ? NANOS_PER_MILLISECOND :
+			                emptyLooks == 1 ? EVENT_QUEUE_IDLE_WAIT_MS * NANOS_PER_MILLISECOND :
+			                                  EVENT_QUEUE_LONG_WAIT_MS * NANOS_PER_MILLISECOND;
+			emptyLooks = std::min(emptyLooks + 1, 2);
+			const uint32_t nowMs = static_cast<uint32_t>(SDL_GetTicks());
+			for (size_t i = 0; i < 2; ++i)
+				if (fingerEventActive[i]) // pushFingerEvents passes it on once this is 0
+					wait = std::min<uint64_t>(wait, InputPolicy::fingerFlushInMs(onsEventTimestampMs(fingerEvents[i]), nowMs, MAX_TOUCH_TAP_TIMESPAN) *
+					                                    NANOS_PER_MILLISECOND);
+			if (!eventWorkerWork.waitUntil(observed, WorkSchedule::now() + wait))
+				return false;
+		}
+	};
+#else
+	// SDL_WaitEventTimeout is the natural way to write that and is what Linux
+	// gets: SDL waits on the display connection there. On Android it does not
+	// block -- it polls. The thread reported sixteen voluntary context switches
+	// in five seconds, none of them a wait, while burning a full core with the
+	// game sitting still on the title screen. Polling and sleeping by hand costs
+	// the same 8ms of latency and actually yields the CPU.
 	auto nextEvent = [](SDL_Event *e) -> bool {
-#if defined(MACOSX) || defined(IOS)
-		// Cocoa events are pumped by the main loop. Waiting or polling here
-		// would also pump AppKit from this worker thread.
-		if (SDL_PeepEvents(e, 1, SDL_GETEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT) > 0)
-			return true;
-		SDL_Delay(EVENT_QUEUE_IDLE_WAIT_MS);
-		return false;
-#elif defined(DROID)
+#if defined(DROID)
 		if (SDL_PollEvent(e))
 			return true;
 		SDL_Delay(EVENT_QUEUE_IDLE_WAIT_MS);
@@ -759,6 +794,7 @@ void ONScripter::fetchEventsToQueue() {
 		return SDL_WaitEventTimeout(e, EVENT_QUEUE_IDLE_WAIT_MS) != 0;
 #endif
 	};
+#endif
 
 	// Finger events the grouping below counts into a mouse button. None on iOS:
 	// real touches go to the recogniser, whose clicks already carry the finger
@@ -779,7 +815,7 @@ void ONScripter::fetchEventsToQueue() {
 #endif
 		// ignore continuous SDL_MOUSEMOTION
 		while (event.type == SDL_MOUSEMOTION) {
-			if (SDL_PeepEvents(&tmp_event, 1, SDL_PEEKEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT) == 0)
+			if (SDL_PeepEvents(&tmp_event, 1, SDL_PEEKEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT) <= 0)
 				break;
 			if (tmp_event.type != SDL_MOUSEMOTION)
 				break;
@@ -1317,7 +1353,7 @@ void ONScripter::waitForPendingWork(uint64_t maximumNanos) {
 #ifndef DROID
 		// Native window messages must still be pumped on the video thread.
 		// Only this cheap input service runs here; scene work stays asleep.
-		SDL_PumpEvents();
+		pumpEvents();
 		const uint64_t until = std::min(deadline, WorkSchedule::now() + EVENT_QUEUE_IDLE_WAIT_MS * NANOS_PER_MILLISECOND);
 #else
 		const uint64_t until = deadline;
@@ -1333,6 +1369,16 @@ void ONScripter::waitForPendingWork(uint64_t maximumNanos) {
 		++framePacingTelemetry.idleWaits;
 		framePacingTelemetry.idleNanos += elapsed;
 	}
+}
+
+// Turns OS input into SDL events, on the main thread. SDL_PollEvent(nullptr) would also
+// leave a poll sentinel in the queue and skip the pump while an older one is still there.
+void ONScripter::pumpEvents() {
+	SDL_PumpEvents();
+	// The watch woke the event worker before each add, so it may have looked too early.
+	// This wake comes after the adds, and also covers an event another thread added since its last look.
+	if (SDL_HasEvents(SDL_FIRSTEVENT, SDL_LASTEVENT))
+		eventWorkerWork.notify();
 }
 
 void ONScripter::waitForAsync(const std::function<bool()> &ready) {
@@ -1655,7 +1701,7 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 #ifndef DROID
 		// We still must invoke this on many platforms to prevent "not responding" issues.
 		// On droid it is not necessary and it additionally breaks background app handling in Android_PumpEvents
-		SDL_PollEvent(nullptr);
+		pumpEvents();
 #endif
 
 		//sendToLog(LogLevel::Info,"  flipped -- aimed for %i ms, took %i ms\n", constant_refresh_interval, ticksNow - lastFlipTime);

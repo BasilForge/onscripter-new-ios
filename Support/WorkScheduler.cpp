@@ -10,6 +10,7 @@
 #endif
 
 WorkSignal mainThreadWork;
+WorkSignal eventWorkerWork;
 
 WorkSignal::WorkSignal() {
 #ifdef _WIN32

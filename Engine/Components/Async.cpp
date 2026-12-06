@@ -76,6 +76,7 @@ AsyncController::AsyncController()
 void AsyncController::endThreads() {
 	threadShutdownRequested = true;
 	mainThreadWork.notify();
+	eventWorkerWork.notify(); // the event worker sleeps on this one, not on a semaphore
 
 	for (AsyncInstructionQueue *qPtr : queueCollection) {
 		sendToLog(LogLevel::Info, "[Info] AsyncController is going to kill %s-based thread\n", qPtr->name);

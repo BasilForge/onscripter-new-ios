@@ -713,6 +713,7 @@ protected:
 	void handleSDLEvents();
 	void waitEvent(int count, bool nopPreferred = false, const std::function<bool()> &asyncComplete = {});
 	void waitForPendingWork(uint64_t maximumNanos);
+	void pumpEvents();
 	uint64_t nextUpdateNanos();
 	void waitForAsync(const std::function<bool()> &ready);
 	void trapHandler();
