@@ -961,6 +961,10 @@ int ONScripter::textCommand() {
 }
 
 void ONScripter::displayDialogue() {
+	// A segment becomes visible here. One shown by skipping, or at once (speed 10, fade 0), has no
+	// timed glyph whose reveal would redraw the window.
+	if (!(skip_mode & SKIP_SUPERSKIP))
+		dlgCtrl.requestTextWindowRedraw();
 	if (skip_mode) {
 		//sendToLog(LogLevel::Info, "skip-mode display dialogue event\n");
 		dlgCtrl.events.emplace();

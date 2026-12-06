@@ -415,6 +415,8 @@ public:
 	void endLoanExecution();
 
 	void advanceDialogueRendering(uint64_t ns);
+	// Asks the next frame to redraw the whole text window (no wait, safe inside constant refresh).
+	void requestTextWindowRedraw();
 	bool hasRenderingWork() const;
 	void timeCurrentDialogueSegment();
 	void untimeDialogueSegment(int segment);

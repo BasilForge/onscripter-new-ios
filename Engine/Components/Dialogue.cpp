@@ -426,6 +426,8 @@ int DialogueController::processDialogue() {
 void DialogueController::SegmentRenderingAction::run() {
 	if (segment != dlgCtrl.dialogueRenderState.segmentIndex || (ons.skip_mode & (ONScripter::SKIP_NORMAL | ONScripter::SKIP_TO_WAIT)) || ons.keyState.ctrl) {
 		dlgCtrl.untimeDialogueSegment(segment);
+		// The glyphs are at full alpha now, and no later reveal frame of this segment redraws them.
+		dlgCtrl.requestTextWindowRedraw();
 	}
 }
 bool DialogueController::SegmentRenderingAction::expired() {
@@ -1541,6 +1543,10 @@ void DialogueController::advanceDialogueRendering(uint64_t ns) {
 		timedGlyphs.resize(dst);
 	}
 
+	requestTextWindowRedraw();
+}
+
+void DialogueController::requestTextWindowRedraw() {
 	// Never try to flush when we actually display no text
 	if (ons.display_mode & ONScripter::DISPLAY_MODE_TEXT) {
 		ons.addTextWindowClip(ons.before_dirty_rect_hud);
