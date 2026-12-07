@@ -10,6 +10,7 @@
 #include "Engine/Core/ONScripter.hpp"
 #include "Engine/Components/Async.hpp"
 #include "Engine/Components/Window.hpp"
+#include "Engine/Core/PerfProbe.hpp"
 #include "Engine/Graphics/GPU.hpp"
 #include "Support/FileIO.hpp"
 
@@ -804,6 +805,7 @@ void ONScripter::postSetupAnimationInfo(AnimationInfo *anim) {
 }
 
 void ONScripter::buildAIImage(AnimationInfo *anim, size_t maxDecodedBytes, MemoryBudget::Lease *staging) {
+	PerfProbe::Scope probe(PerfProbe::Image); // counts only when the main thread builds it
 	bool has_alpha{false};
 	bool allow_24_bpp{anim->trans_mode == AnimationInfo::TRANS_COPY};
 

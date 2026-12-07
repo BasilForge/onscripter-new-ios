@@ -10,6 +10,7 @@
 #include "Engine/Core/ONScripter.hpp"
 #include "Engine/Core/InputPolicy.hpp"
 #include "Engine/Core/PerfGraph.hpp"
+#include "Engine/Core/PerfProbe.hpp"
 #include "Engine/Components/Async.hpp"
 #include "Engine/Components/Fonts.hpp"
 #include "Engine/Components/Joystick.hpp"
@@ -40,6 +41,9 @@
 #if defined(DROID) || defined(LINUX) || defined(MACOSX) || defined(IOS)
 #include <sys/resource.h>
 #include <unistd.h>
+#endif
+#if defined(MACOSX) || defined(IOS)
+#include <mach/mach.h>
 #endif
 
 #include <algorithm>
@@ -132,7 +136,8 @@ static bool framePacingTelemetryEnabled() {
 // fps -- long enough to still hold a stutter you noticed, short enough that the
 // panel stays out of the way of the game.
 const size_t PERF_HISTORY_SAMPLES{150};
-const size_t PERF_BODY_LINES{4};
+// FRAME, CPU, RSS, IMG, two THR rows and LONG.
+const size_t PERF_BODY_LINES{7};
 
 // Everything except the frame history is sampled on this slower cadence. Reading
 // /proc costs a syscall and the pool census walks every pooled image; done per
@@ -181,6 +186,13 @@ struct PerfOverlayState {
 	// iOS: how long the last tap waited between the gesture recogniser and
 	// touchEvent, in ms. Negative until the first tap.
 	double tapAgeMs{-1.0};
+
+	// CPU per thread since the previous slow sample, where the platform hands it out (Apple).
+	PerfProbe::ThreadTracker threadTracker;
+	std::vector<PerfProbe::ThreadShare> threadShares;
+	bool threadsOffered{true};
+	// The last frame over 1.5x the target, and what the main thread spent in it.
+	PerfProbe::LongFrame lastLongFrame;
 
 	void push(double ms) {
 		frameMs[samplesWritten % PERF_HISTORY_SAMPLES] = static_cast<float>(ms);
@@ -263,6 +275,46 @@ static uint64_t perfThreadCpuNanos() {
 	return static_cast<uint64_t>(ts.tv_sec) * 1000000000ULL + static_cast<uint64_t>(ts.tv_nsec);
 #else
 	return 0;
+#endif
+}
+
+/**
+ * Every live thread's CPU time and name, for the THR rows, or false where the
+ * platform does not hand them out. Apple only: the phone has no profiler to ask
+ * instead, and these are the calls one would make.
+ */
+static bool perfThreadSamples(std::vector<PerfProbe::ThreadSample> &samples) {
+#if defined(MACOSX) || defined(IOS)
+	thread_act_array_t threads   = nullptr;
+	mach_msg_type_number_t count = 0;
+	if (task_threads(mach_task_self(), &threads, &count) != KERN_SUCCESS)
+		return false;
+	const mach_port_t self = mach_thread_self();
+	auto toNanos = [](const time_value_t &t) {
+		return static_cast<uint64_t>(t.seconds) * 1000000000ULL + static_cast<uint64_t>(t.microseconds) * 1000ULL;
+	};
+	for (mach_msg_type_number_t i = 0; i < count; ++i) {
+		thread_basic_info_data_t basic{};
+		thread_identifier_info_data_t identifier{};
+		thread_extended_info_data_t extended{};
+		mach_msg_type_number_t basicCount      = THREAD_BASIC_INFO_COUNT;
+		mach_msg_type_number_t identifierCount = THREAD_IDENTIFIER_INFO_COUNT;
+		mach_msg_type_number_t extendedCount   = THREAD_EXTENDED_INFO_COUNT;
+		if (thread_info(threads[i], THREAD_BASIC_INFO, reinterpret_cast<thread_info_t>(&basic), &basicCount) == KERN_SUCCESS &&
+		    thread_info(threads[i], THREAD_IDENTIFIER_INFO, reinterpret_cast<thread_info_t>(&identifier), &identifierCount) == KERN_SUCCESS) {
+			std::string name;
+			if (thread_info(threads[i], THREAD_EXTENDED_INFO, reinterpret_cast<thread_info_t>(&extended), &extendedCount) == KERN_SUCCESS)
+				name.assign(extended.pth_name, strnlen(extended.pth_name, sizeof(extended.pth_name)));
+			samples.push_back({identifier.thread_id, toNanos(basic.user_time) + toNanos(basic.system_time), name, threads[i] == self});
+		}
+		mach_port_deallocate(mach_task_self(), threads[i]);
+	}
+	mach_port_deallocate(mach_task_self(), self);
+	vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(threads), count * sizeof(thread_act_t));
+	return true;
+#else
+	(void)samples;
+	return false;
 #endif
 }
 
@@ -944,7 +996,13 @@ void ONScripter::updateFpsCounter(double averageFrameMs, double lastFrameMs) {
 		return;
 	}
 
-	perfOverlay.push(lastFrameMs > 0.0 ? lastFrameMs : averageFrameMs);
+	const double frameMs  = lastFrameMs > 0.0 ? lastFrameMs : averageFrameMs;
+	const double targetMs = 1000.0 / std::max(1.0f, effectiveRefreshRate());
+	perfOverlay.push(frameMs);
+	// The probes count on this thread only, and only once the panel is on.
+	if (!PerfProbe::onWatchedThread())
+		PerfProbe::watchThisThread();
+	PerfProbe::takeFrame(frameMs, targetMs, perfOverlay.lastLongFrame);
 
 	const uint64_t nowNanos = highResolutionTicksNanos();
 
@@ -965,6 +1023,11 @@ void ONScripter::updateFpsCounter(double averageFrameMs, double lastFrameMs) {
 				    static_cast<double>(threadNanos - perfOverlay.lastThreadCpuNanos) * 100.0 /
 				    static_cast<double>(elapsedNanos);
 		}
+
+		std::vector<PerfProbe::ThreadSample> threads;
+		perfOverlay.threadsOffered = perfThreadSamples(threads);
+		if (perfOverlay.threadsOffered)
+			perfOverlay.threadShares = perfOverlay.threadTracker.update(threads, elapsedNanos);
 
 		perfOverlay.lastProcessCpuNanos = processNanos;
 		perfOverlay.lastThreadCpuNanos  = threadNanos;
@@ -1005,8 +1068,6 @@ void ONScripter::updateFpsCounter(double averageFrameMs, double lastFrameMs) {
 		if (ms > worstMs)
 			worstMs = ms;
 	}
-
-	const double targetMs = 1000.0 / std::max(1.0f, effectiveRefreshRate());
 
 	// Presents the renderer dropped during the last full second.
 	static uint64_t dropWindowStartNanos = 0, dropsAtWindowStart = 0, dropsLastSecond = 0;
@@ -1053,6 +1114,13 @@ void ONScripter::updateFpsCounter(double averageFrameMs, double lastFrameMs) {
 	              static_cast<unsigned long long>(perfOverlay.pooledImages),
 	              perfFormatKb(static_cast<int64_t>(perfOverlay.pooledKb)).c_str());
 	perfOverlay.bodyLines[3] = buffer;
+
+	// Who else uses the CPU (four busiest threads besides this one), and what held the last long frame.
+	perfOverlay.bodyLines[4] =
+	    perfOverlay.threadsOffered ? PerfProbe::formatThreadRow(perfOverlay.threadShares, 0) : "THR n/a";
+	perfOverlay.bodyLines[5] =
+	    perfOverlay.threadsOffered ? PerfProbe::formatThreadRow(perfOverlay.threadShares, 2) : "";
+	perfOverlay.bodyLines[6] = PerfProbe::formatLongFrame(perfOverlay.lastLongFrame);
 
 	fps_overlay_dirty = true;
 }

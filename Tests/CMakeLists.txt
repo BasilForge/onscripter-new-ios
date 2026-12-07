@@ -87,6 +87,8 @@ add_ons_test(touch_gestures_tests
 add_ons_test(input_policy_tests InputPolicyTests.cpp)
 add_ons_test(perf_graph_tests PerfGraphTests.cpp)
 find_package(Threads REQUIRED)
+add_ons_test(perf_probe_tests PerfProbeTests.cpp)
+target_link_libraries(perf_probe_tests PRIVATE Threads::Threads)
 add_ons_test(work_scheduler_tests
 	WorkSchedulerTests.cpp
 	"${ONS_SOURCE_ROOT}/Support/WorkScheduler.cpp"

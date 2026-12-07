@@ -12,6 +12,7 @@
 
 #if defined(ONS_USE_SDL3)
 
+#include "Engine/Core/PerfProbe.hpp"
 #include "Engine/Graphics/GPU.hpp"
 #include "Engine/Graphics/SDL3GPUShaders/SDL3GPUShaders.hpp"
 #include "Support/FileDefs.hpp"
@@ -1301,7 +1302,11 @@ SDL_GPUGraphicsPipeline *getPipeline(SDL_GPUTextureFormat targetFormat, GPU_bool
 	pipelineInfo.target_info.color_target_descriptions = &colorTarget;
 	pipelineInfo.target_info.num_color_targets = 1;
 
-	SDL_GPUGraphicsPipeline *pipeline = SDL_CreateGPUGraphicsPipeline(rendererState.device, &pipelineInfo);
+	SDL_GPUGraphicsPipeline *pipeline{nullptr};
+	{
+		PerfProbe::Scope probe(PerfProbe::Pipeline); // built on first use, inside the frame that needs it
+		pipeline = SDL_CreateGPUGraphicsPipeline(rendererState.device, &pipelineInfo);
+	}
 	if (!pipeline) {
 		setShaderMessage(SDL_GetError());
 		return nullptr;

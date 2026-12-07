@@ -10,6 +10,7 @@
 #include "Engine/Core/ONScripter.hpp"
 #include "Engine/Components/Async.hpp"
 #include "Engine/Components/Window.hpp"
+#include "Engine/Core/PerfProbe.hpp"
 #include "Engine/Readers/Base.hpp"
 #include "Support/FileIO.hpp"
 
@@ -190,6 +191,8 @@ int ONScripter::playSoundThreaded(const char *filename, int format, bool loop_fl
 
 	preventExit(true);
 	if (!waitevent) {
+		// The frame waits here for the decode: the counter's LONG row reports it as snd.
+		PerfProbe::Scope probe(PerfProbe::Sound);
 		onsWaitSemaphore(async.playSoundQueue.resultsWaiting);
 	} else {
 		while (!onsWaitSemaphoreTimeout(async.playSoundQueue.resultsWaiting, 1)) {
