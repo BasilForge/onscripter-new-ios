@@ -49,5 +49,12 @@ int main() {
 	// Appending keeps what is there: the next bar's indices start after the existing vertices.
 	PerfGraph::appendBars(vertices, indices, 1, 4, [](size_t) { return 5.0; }, 10.0, 0.0f, 0.0f, 400.0f, 40.0f);
 	assert(vertices.size() == 16 && indices.size() == 24 && indices[18] == 12);
+
+	// The counter's rect is composed again while the counter is being taken down, and only then:
+	// turned on or up, the opaque panel covers it.
+	assert(PerfGraph::recomposeRect(true, false));
+	assert(!PerfGraph::recomposeRect(true, true));
+	assert(!PerfGraph::recomposeRect(false, true));
+	assert(!PerfGraph::recomposeRect(false, false));
 	return 0;
 }

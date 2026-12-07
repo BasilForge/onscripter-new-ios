@@ -29,6 +29,13 @@ constexpr Color barColor(double ms, double targetMs) {
 // Appends a bar for each of the count oldest-first samples (sample(i) is in ms) that is above
 // zero, in a graph slots bars wide at (x, y) of width x height. Full scale is twice the target,
 // so the midline is the frame budget and taller frames are clipped.
+// Whether the counter's rect is composed again this frame (refreshRequired: it was just turned on or off).
+// Only while it is being taken down: up, it is opaque and covers its rect. The main loop does this even when
+// something else was composed that frame, because the toggle comes after that composite.
+constexpr bool recomposeRect(bool refreshRequired, bool visible) {
+	return refreshRequired && !visible;
+}
+
 template <typename Vertex, typename Sample>
 void appendBars(std::vector<Vertex> &vertices, std::vector<uint16_t> &indices, size_t count, size_t slots, Sample sample,
                 double targetMs, float x, float y, float width, float height) {

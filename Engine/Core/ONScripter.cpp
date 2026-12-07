@@ -8,6 +8,7 @@
  */
 
 #include "Engine/Core/ONScripter.hpp"
+#include "Engine/Core/PerfGraph.hpp"
 #include "Engine/Components/Async.hpp"
 #include "Engine/Components/Joystick.hpp"
 #include "Engine/Components/Fonts.hpp"
@@ -2054,7 +2055,7 @@ RenderRect ONScripter::changedScreenArea(const RenderRect &scene_rect, const Ren
 	};
 	add(scene_rect, camera.pos.x, camera.pos.y);
 	add(hud_rect, 0, 0);
-	if (fps_overlay_refresh_required)
+	if (PerfGraph::recomposeRect(fps_overlay_refresh_required, fps_overlay_visible))
 		add(fpsOverlayRect(), 0, 0);
 	RenderRect area = changed.bounding_box;
 	window.translateScriptRect(area);

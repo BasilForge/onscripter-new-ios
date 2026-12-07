@@ -1607,9 +1607,9 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 		}
 
 		if (allow_rendering && !save_load_overlay_active && !(skip_mode & SKIP_SUPERSKIP) && !deferredLoadingEnabled) {
-			if (fps_overlay_refresh_required && !screenChanged) {
-				// Nothing was composed this frame: compose the counter's rect again, to take it down
-				// (while it stays up it is opaque and just goes over itself).
+			if (PerfGraph::recomposeRect(fps_overlay_refresh_required, fps_overlay_visible)) {
+				// Taking the counter down: compose its rect again, even if something was composed this frame.
+				// constantRefresh ran before handleSDLEvents applied the toggle, so its composite left the panel in.
 				RenderRect overlayRect = fpsOverlayRect();
 				if (overlayRect.w > 0)
 					flushDirect(overlayRect, overlayRect, refreshMode() | CONSTANT_REFRESH_MODE | REFRESH_BEFORESCENE_MODE);
