@@ -789,6 +789,7 @@ private:
 	bool fps_overlay_dirty{true};
 	bool fps_overlay_refresh_required{false};
 	RenderImage *fps_overlay_gpu{nullptr};
+	RenderImage *fps_overlay_white_gpu{nullptr}; // one white texel for the counter graph's bars
 	std::string fps_overlay_text;
 	double displayed_fps{0.0};
 	bool discordPresenceUserEnabled{true};

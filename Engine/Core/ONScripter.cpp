@@ -2042,8 +2042,8 @@ void ONScripter::combineWithCamera(RenderImage *scene, RenderImage *hud, RenderT
 }
 
 // What scene_rect and hud_rect (script coordinates) changed on screen_target, in its coordinates. The scene
-// shows through the camera offset, 2 px cover fractional edges and filtering, and the frame counter is
-// composed again under itself while it is up or being taken down.
+// shows through the camera offset, 2 px cover fractional edges and filtering, and the frame counter's
+// rect is composed again while it is being taken down (while up, it is opaque and goes over itself).
 RenderRect ONScripter::changedScreenArea(const RenderRect &scene_rect, const RenderRect &hud_rect) {
 	DirtyRect changed;
 	changed.setDimension({window.script_width, window.script_height}, RenderRect{});
@@ -2054,7 +2054,7 @@ RenderRect ONScripter::changedScreenArea(const RenderRect &scene_rect, const Ren
 	};
 	add(scene_rect, camera.pos.x, camera.pos.y);
 	add(hud_rect, 0, 0);
-	if (fps_overlay_visible || fps_overlay_refresh_required)
+	if (fps_overlay_refresh_required)
 		add(fpsOverlayRect(), 0, 0);
 	RenderRect area = changed.bounding_box;
 	window.translateScriptRect(area);
@@ -3063,7 +3063,7 @@ void ONScripter::cleanImages() {
 	for (RenderImage **varPtr : {&accumulation_gpu, &hud_gpu,
 	                           &text_gpu, &window_gpu, &screenshot_gpu, &draw_gpu, &draw_screen_gpu,
 	                           // and some extras put into here for conciseness
-	                           &breakup_cellforms_gpu, &breakup_cellform_index_grid, &cursor_gpu, &fps_overlay_gpu, &tmp_image}) {
+	                           &breakup_cellforms_gpu, &breakup_cellform_index_grid, &cursor_gpu, &fps_overlay_gpu, &fps_overlay_white_gpu, &tmp_image}) {
 		RenderImage *imagePtr = *varPtr;
 		if (imagePtr) {
 			gpu.freeImage(imagePtr);

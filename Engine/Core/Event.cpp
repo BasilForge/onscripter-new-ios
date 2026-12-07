@@ -9,6 +9,7 @@
 
 #include "Engine/Core/ONScripter.hpp"
 #include "Engine/Core/InputPolicy.hpp"
+#include "Engine/Core/PerfGraph.hpp"
 #include "Engine/Components/Async.hpp"
 #include "Engine/Components/Fonts.hpp"
 #include "Engine/Components/Joystick.hpp"
@@ -1022,8 +1023,8 @@ void ONScripter::updateFpsCounter(double averageFrameMs, double lastFrameMs) {
 	              bestMs > 0.0 ? 1000.0 / bestMs : 0.0);
 	fps_overlay_text = buffer;
 
-	std::snprintf(buffer, sizeof(buffer), "FRAME %.1f ms   worst %.1f ms   target %.1f ms   drop %llu",
-	              averageFrameMs, worstMs, targetMs, static_cast<unsigned long long>(dropsLastSecond));
+	std::snprintf(buffer, sizeof(buffer), "FRAME %.1f ms   worst %.1f ms   target %.1f ms",
+	              averageFrameMs, worstMs, targetMs);
 	perfOverlay.bodyLines[0] = buffer;
 
 	std::snprintf(buffer, sizeof(buffer), "CPU %s   loop %s   %u cores",
@@ -1039,9 +1040,12 @@ void ONScripter::updateFpsCounter(double averageFrameMs, double lastFrameMs) {
 	}
 #endif
 
-	std::snprintf(buffer, sizeof(buffer), "RSS %s   GPU %s",
+	// drop is on this short row: on FRAME's it fell past the panel's edge, and on iOS (no
+	// monospace face, so the wider game font) the whole number was cut off.
+	std::snprintf(buffer, sizeof(buffer), "RSS %s   GPU %s   drop %llu",
 	              perfFormatKb(perfOverlay.residentKb).c_str(),
-	              perfFormatKb(static_cast<int64_t>(perfOverlay.liveTextureKb)).c_str());
+	              perfFormatKb(static_cast<int64_t>(perfOverlay.liveTextureKb)).c_str(),
+	              static_cast<unsigned long long>(dropsLastSecond));
 	perfOverlay.bodyLines[2] = buffer;
 
 	std::snprintf(buffer, sizeof(buffer), "IMG %llu live   POOL %llu img %s",
@@ -1180,11 +1184,12 @@ void ONScripter::drawFpsOverlay() {
 	if (fps_overlay_dirty) {
 		auto *target = GPU_GetTarget(fps_overlay_gpu);
 
-		// The panel background is translucent, so it tints what is underneath
-		// rather than replacing it. Without a clear first, the previous reading
-		// stays visible under the new one.
-		gpu.clearWholeTarget(target);
-		SDL_Color background{0, 0, 0, 180};
+		// Opaque, so the panel can go over every frame without the scene under it
+		// being composed again. A translucent one needed its whole rect composed
+		// under it each frame, which widened a waiting page's small arrow redraw to
+		// most of the screen and so inflated the very load the counter reports.
+		// The rect covers the image, so this fill also clears the previous reading.
+		SDL_Color background{0, 0, 0, 255};
 		GPU_Rect backgroundRect{0, 0, static_cast<float>(overlayWidth), static_cast<float>(overlayHeight)};
 		GPU_RectangleFilled2(target, backgroundRect, background);
 
@@ -1250,29 +1255,25 @@ void ONScripter::drawFpsOverlay() {
 			                                      static_cast<float>(graphHeight)},
 			                     SDL_Color{16, 16, 16, 210});
 
-			const double targetMs    = 1000.0 / std::max(1.0f, effectiveRefreshRate());
-			const double fullScaleMs = targetMs * 2.0;
-			const size_t count       = perfOverlay.filled();
-			const float barWidth     = graphWidth / static_cast<float>(PERF_HISTORY_SAMPLES);
-
-			for (size_t i = 0; i < count; ++i) {
-				const double ms = perfOverlay.sampleAt(i);
-				if (ms <= 0.0)
-					continue;
-				const double normalised = std::min(1.0, ms / fullScaleMs);
-				const float barHeight   = static_cast<float>(normalised * graphHeight);
-
-				SDL_Color bar{80, 220, 110, 235};
-				if (ms > targetMs * 1.5)
-					bar = SDL_Color{230, 80, 70, 235};
-				else if (ms > targetMs * 1.05)
-					bar = SDL_Color{235, 200, 60, 235};
-
-				GPU_RectangleFilled2(target,
-				                     GPU_Rect{graphX + static_cast<float>(i) * barWidth,
-				                              static_cast<float>(graphY + graphHeight) - barHeight,
-				                              barWidth, barHeight},
-				                     bar);
+			const double targetMs = 1000.0 / std::max(1.0f, effectiveRefreshRate());
+			if (!fps_overlay_white_gpu) {
+				// The bars sample this one white texel; their colours are on the vertices.
+				fps_overlay_white_gpu = gpu.createImage(1, 1, 4);
+				if (fps_overlay_white_gpu)
+					GPU_RectangleFilled2(GPU_GetTarget(fps_overlay_white_gpu), GPU_Rect{0, 0, 1, 1},
+					                     SDL_Color{255, 255, 255, 255});
+			}
+			if (fps_overlay_white_gpu) {
+				std::vector<GPU_TriangleBatchVertex> vertices;
+				std::vector<uint16_t> indices;
+				PerfGraph::appendBars(vertices, indices, perfOverlay.filled(), PERF_HISTORY_SAMPLES,
+				                      [](size_t i) { return static_cast<double>(perfOverlay.sampleAt(i)); },
+				                      targetMs, graphX, static_cast<float>(graphY), graphWidth,
+				                      static_cast<float>(graphHeight));
+				// Written over the graph's background, not blended, as the solid rectangles were.
+				GPU_SetBlending(fps_overlay_white_gpu, false);
+				GPU_TriangleBatchRGBA(fps_overlay_white_gpu, target, static_cast<unsigned short>(vertices.size()),
+				                      vertices.data(), static_cast<unsigned int>(indices.size()), indices.data());
 			}
 
 			// The budget line, so a frame that overran is visible without reading numbers.
@@ -1297,7 +1298,10 @@ void ONScripter::drawFpsOverlay() {
 		fps_overlay_dirty = false;
 	}
 
+	// It replaces what is under it, so drawing it over itself again every frame changes nothing.
+	GPU_SetBlending(fps_overlay_gpu, false);
 	gpu.copyGPUImage(fps_overlay_gpu, nullptr, nullptr, screen_target, FPS_OVERLAY_X, FPS_OVERLAY_Y);
+	GPU_SetBlending(fps_overlay_gpu, true);
 	screenChanged = true;
 }
 
@@ -1603,8 +1607,9 @@ void ONScripter::waitEvent(int count, bool nopPreferred, const std::function<boo
 		}
 
 		if (allow_rendering && !save_load_overlay_active && !(skip_mode & SKIP_SUPERSKIP) && !deferredLoadingEnabled) {
-			if ((fps_overlay_visible || fps_overlay_refresh_required) && !screenChanged) {
-				// Nothing was composed this frame: compose the counter's rect again under it (or without it).
+			if (fps_overlay_refresh_required && !screenChanged) {
+				// Nothing was composed this frame: compose the counter's rect again, to take it down
+				// (while it stays up it is opaque and just goes over itself).
 				RenderRect overlayRect = fpsOverlayRect();
 				if (overlayRect.w > 0)
 					flushDirect(overlayRect, overlayRect, refreshMode() | CONSTANT_REFRESH_MODE | REFRESH_BEFORESCENE_MODE);
